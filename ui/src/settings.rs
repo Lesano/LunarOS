@@ -21,6 +21,9 @@ pub struct Settings {
     pub clock: u8,
     pub shape: u8,
     pub accent: u8,
+    /// Transparência dos ícones e dos menus
+    pub tiles: u8,
+    pub menu: u8,
     /// Fundos do bloqueio e do início
     pub wall_lock: u8,
     pub wall_home: u8,
@@ -49,7 +52,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { light: false, icon: 0, clock: 0, shape: 0, accent: 0, wall_lock: 0, wall_home: 0, face: 0, size: 1, place: 0, battery: 0, percent: true, hour: 0, bar_wifi: true, notices: true, tint: false, labels: true, vibrate: true, widgets: vec![], bright: 0.7, slots: [5, 6, 10, 9], pin: None }
+        Self { light: false, icon: 0, clock: 0, shape: 0, accent: 0, tiles: 0, menu: 0, wall_lock: 0, wall_home: 0, face: 0, size: 1, place: 0, battery: 0, percent: true, hour: 0, bar_wifi: true, notices: true, tint: false, labels: true, vibrate: true, widgets: vec![], bright: 0.7, slots: [5, 6, 10, 9], pin: None }
     }
 }
 
@@ -95,6 +98,8 @@ impl Settings {
                 "lugar" => s.place = upto(v, 3, 0),
                 "bateria" => s.battery = v.parse().ok().filter(|&b| b <= battery::TEXT).unwrap_or(0),
                 "percentagem" => s.percent = v != "0",
+                "fundo_icones" => s.tiles = upto(v, 3, 0),
+                "menu" => s.menu = upto(v, 3, 0),
                 "hora" => s.hour = upto(v, 3, 0),
                 "wifi_na_barra" => s.bar_wifi = v != "0",
                 "avisos" => s.notices = v != "0",
@@ -131,9 +136,9 @@ impl Settings {
             self.widgets.iter().map(u8::to_string).collect::<Vec<_>>().join(","), self.bright
         );
         t += &format!(
-            "destaque={}\nfundo_bloqueio={}\nfundo_inicio={}\nmostrador={}\ntamanho={}\nlugar={}\nhora={}\nwifi_na_barra={}\navisos={}\nbarra_com_cor={}\n",
+            "destaque={}\nfundo_bloqueio={}\nfundo_inicio={}\nmostrador={}\ntamanho={}\nlugar={}\nhora={}\nwifi_na_barra={}\navisos={}\nbarra_com_cor={}\nfundo_icones={}\nmenu={}\n",
             self.accent, self.wall_lock, self.wall_home, self.face, self.size, self.place,
-            self.hour, self.bar_wifi as u8, self.notices as u8, self.tint as u8
+            self.hour, self.bar_wifi as u8, self.notices as u8, self.tint as u8, self.tiles, self.menu
         );
         if let Some(p) = &self.pin {
             t += &format!("pin={p}\n");
@@ -225,6 +230,8 @@ impl App {
             Act::WallPage => self.go(Step::Wall),
             Act::FacePage => self.go(Step::Face),
             Act::ColorPage => self.go(Step::Colors),
+            Act::Tiles(i) => s.tiles = i,
+            Act::Menu(i) => s.menu = i,
             Act::BarPage => self.go(Step::Bar),
             Act::Hour(i) => s.hour = i,
             Act::BarWifi => s.bar_wifi = !s.bar_wifi,
@@ -449,7 +456,7 @@ mod tests {
 
     #[test]
     fn guarda_e_le() {
-        let s = Settings { light: true, icon: 3, clock: 5, shape: 1, accent: 8, wall_lock: 7, wall_home: 2, face: 4, size: 0, place: 2, battery: 2, percent: false, hour: 2, bar_wifi: false, notices: false, tint: true, labels: false, vibrate: false, widgets: vec![3, 0], bright: 0.25, slots: [9, 8, 2, 11], pin: Some("aa:bb".into()) };
+        let s = Settings { light: true, icon: 3, clock: 5, shape: 1, accent: 8, tiles: 2, menu: 1, wall_lock: 7, wall_home: 2, face: 4, size: 0, place: 2, battery: 2, percent: false, hour: 2, bar_wifi: false, notices: false, tint: true, labels: false, vibrate: false, widgets: vec![3, 0], bright: 0.25, slots: [9, 8, 2, 11], pin: Some("aa:bb".into()) };
         assert_eq!(Settings::parse(&s.text()), s);
         assert_eq!(Settings::parse("lixo\nforma=x\natalhos=1,2\natalhos=99,1,2,3\n"), Settings::default());
     }

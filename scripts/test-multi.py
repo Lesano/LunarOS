@@ -7,7 +7,7 @@ CARD, CLOSE = TOP + 250, TOP + H * 0.6 + 44
 app = lambda a: a(10, 2) == SHEET and a(30, 200) == SHEET
 # Cartão ao centro: fundo da app dentro dele, fundo do sistema por cima
 recents = lambda a: a(195, CARD) == SHEET and a(20, 60) == BG and a(140, CLOSE) == "24252c"
-isle = lambda a: a(70, 40) == "000000" and a(320, 40) == "000000"
+isle = lambda a: a(102, 28) == "000000" and a(288, 28) == "000000"
 
 def hold_up():
     """Desliza a barra para cima e pára o dedo."""
@@ -29,7 +29,7 @@ def drag_x(x1, x2, y):
 
 def level(a):
     """Comprimento claro da barra de volume, em unidades do design."""
-    return sum(a(x / 2, 55) == FG for x in range(220, 550)) / 2
+    return sum(a(x / 4, 17) == FG for x in range(1000, 1160)) / 4
 
 try:
     start()
@@ -37,11 +37,11 @@ try:
     volume(True); expect("volume no bloqueio mostra a ilha", isle, "50-volume")
     one = level(shot())
     volume(True)
-    expect("volume sobe", lambda a: isle(a) and level(a) > one + 5)
+    expect("volume sobe", lambda a: isle(a) and level(a) > one + 1)
     volume(False, hold=1.6)
     a = shot("51-volume-baixo")  # antes de a ilha recolher
-    check("segurar baixa seguido", isle(a) and level(a) < one - 20)
-    expect("a ilha recolhe sozinha", lambda a: lock(a) and a(70, 40) == BG)
+    check("segurar baixa seguido", isle(a) and level(a) < one - 5)
+    expect("a ilha recolhe sozinha", lambda a: lock(a) and a(102, 28) == BG)
     swipe(195, 600, 300); expect("desbloqueia", home)
     pull()
     expect("sem apps abertas", lambda a: a(25, dock) == BG and a(195, H - 11) == FG, "52-vazia")
@@ -66,13 +66,13 @@ try:
     pull(); expect("ficou vazia", lambda a: a(25, dock) == BG and a(195, CARD) == BG)
     swipe(195, H - 11, H - 200); expect("a barra leva ao início", home)
     swipe(195, 20, 200)
-    qs = lambda a: a(30, 70) == FG and a(195, 495) == "6b6c75"
+    qs = lambda a: a(30, 114) == FG and a(195, 405) == "6b6c75"
     expect("definições rápidas com ícones", qs, "57-definicoes")
     before = shot()
-    tap(290, 96)
+    tap(57, 220)
     expect("rede móvel não se liga", lambda a: a.px == before.px)
-    tap(100, 260)
-    expect("ligar um botão avisa na ilha", lambda a: isle(a) and a(30, 230) == FG, "58-ilha-botao")
+    tap(240, 220)
+    expect("ligar um botão avisa na ilha", lambda a: isle(a) and a(212, 230) == FG, "58-ilha-botao")
     log = log_file.read_bytes()
     check("sem reinícios nem erros", b"encerrado" not in log and b"panicked" not in log)
 finally:

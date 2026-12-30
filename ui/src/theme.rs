@@ -10,6 +10,9 @@ static ICON: AtomicU32 = AtomicU32::new(0);
 static CLOCK: AtomicU32 = AtomicU32::new(0);
 static SHAPE: AtomicU32 = AtomicU32::new(0);
 static ACCENT: AtomicU32 = AtomicU32::new(0);
+static WALL: AtomicU32 = AtomicU32::new(0);
+static TILE: AtomicU32 = AtomicU32::new(0);
+static MENU: AtomicU32 = AtomicU32::new(0);
 static LABELS: AtomicBool = AtomicBool::new(true);
 /// Muda a cada troca, para se deitar fora o que está desenhado
 static EPOCH: AtomicU32 = AtomicU32::new(0);
@@ -23,6 +26,9 @@ pub const AUTO: u8 = 8;
 pub const COLORS: [u32; 8] =
     [0xe8e4d8, 0x7fa6d6, 0x7cc0bd, 0x8fbf8a, 0xe3c078, 0xe07a5f, 0xe59ab5, 0xb99ad8];
 pub const SHAPES: [(&str, f32); 3] = [("Suave", 24.0), ("Quadrado", 10.0), ("Redondo", 42.0)];
+
+pub const TILES: [&str; 3] = ["Cheio", "Translúcido", "Sem fundo"];
+pub const MENUS: [&str; 3] = ["Cheio", "Suave", "Vidro"];
 
 /// (modo escuro, modo claro)
 const SWAP: [(u32, u32); 22] = [
@@ -51,6 +57,9 @@ const SWAP: [(u32, u32); 22] = [
 ];
 
 pub fn set(s: &crate::settings::Settings) {
+    WALL.store(s.wall_home as u32, Relaxed);
+    TILE.store(s.tiles as u32, Relaxed);
+    MENU.store(s.menu as u32, Relaxed);
     LABELS.store(s.labels, Relaxed);
     LIGHT.store(s.light, Relaxed);
     ICON.store(s.icon as u32, Relaxed);
@@ -59,6 +68,17 @@ pub fn set(s: &crate::settings::Settings) {
     let accent = if s.accent == AUTO { crate::wall::ALL[s.wall_home as usize].1 } else { s.accent as usize };
     ACCENT.store(accent as u32, Relaxed);
     EPOCH.fetch_add(1, Relaxed);
+}
+
+/// Opacidade dos cartões dos ícones e widgets.
+pub fn tile() -> f32 {
+    [1.0, 0.5, 0.0][TILE.load(Relaxed) as usize % 3]
+}
+
+/// Menus translúcidos: o fundo a usar e quanto dele se vê, em 256 avos.
+pub fn menu() -> Option<(u8, u32)> {
+    let keep = [0, 110, 190][MENU.load(Relaxed) as usize % 3];
+    (keep > 0).then(|| (WALL.load(Relaxed) as u8, keep))
 }
 
 /// Os ícones das apps levam o nome por baixo?

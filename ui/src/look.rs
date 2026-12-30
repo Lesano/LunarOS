@@ -6,24 +6,46 @@ use crate::draw::Weight::*;
 use crate::settings::{card, switch, Settings};
 use crate::{battery, face, theme, wall, BG, FG, LINE, MUTED, SURFACE};
 
-/// Miniatura do bloqueio ou do início, com `w` de largura.
-fn mini(v: &mut View, x: f32, y: f32, w: f32, s: &Settings, lock: bool) {
+enum Show {
+    Lock,
+    Home,
+    Menu,
+}
+
+/// Miniatura de um ecrã, com `w` de largura.
+fn mini(v: &mut View, x: f32, y: f32, w: f32, s: &Settings, show: Show) {
     let now = crate::clock();
     let mut m = v.c.sub(w, w / 390.0 * v.h);
-    if lock {
-        m.wall(s.wall_lock);
-        face::draw(&mut m, v.h, s, &now);
-    } else {
-        m.wall(s.wall_home);
-        m.text(&now.time, 24.0, 180.0, 0.0, 104.0, Light, -4.0, theme::clock());
-        m.text(&now.date, 24.0, 254.0, 0.0, 17.0, Regular, 0.0, MUTED);
-        for (i, &app) in s.slots.iter().enumerate() {
-            crate::Ui::app_tile(&mut m, app, (16.0 + 91.5 * i as f32, v.h - 136.0, 83.5));
+    match show {
+        Show::Lock => {
+            m.wall(s.wall_lock);
+            face::draw(&mut m, v.h, s, &now);
+        }
+        Show::Home => {
+            m.wall(s.wall_home);
+            m.text(&now.time, 24.0, 180.0, 0.0, 104.0, Light, -4.0, theme::clock());
+            m.text(&now.date, 24.0, 254.0, 0.0, 17.0, Regular, 0.0, MUTED);
+            for (i, &app) in s.slots.iter().enumerate() {
+                crate::Ui::app_tile(&mut m, app, (16.0 + 91.5 * i as f32, v.h - 136.0, 83.5));
+            }
+        }
+        Show::Menu => {
+            m.menu(v.h, 0.0);
+            m.text("Todas as apps", 24.0, 78.5, 0.0, 24.0, Bold, 0.0, FG);
+            for i in 0..crate::APPS.len() {
+                crate::Ui::app_tile(&mut m, i, crate::Ui::drawer_app(i));
+            }
         }
     }
     let h = w / 390.0 * v.h;
     v.c.image(&m.pm, x, y, w, h, 16.0);
     v.c.outline(x, y, w, h, 16.0, 1.0, LINE);
+}
+
+fn choice(v: &mut View, y: f32, name: &str, names: &[&str], now: u8, act: fn(u8) -> Act) {
+    card(v, y, 92.0);
+    v.c.text(name, 34.0, y + 23.0, 0.0, 16.0, SemiBold, 0.0, FG);
+    chips(v, y + 42.0, names, now, act);
 }
 
 /// Linha de botões de escolha.
@@ -55,8 +77,8 @@ pub fn main(v: &mut View, s: &Settings) {
     v.back("Personalização");
     let w = 98.0;
     let h = w / 390.0 * v.h;
-    for (x, lock, name, act) in [(83.0, true, "Bloqueio", Act::FacePage), (209.0, false, "Início", Act::WallPage)] {
-        mini(v, x, 120.0, w, s, lock);
+    for (x, show, name, act) in [(83.0, Show::Lock, "Bloqueio", Act::FacePage), (209.0, Show::Home, "Início", Act::WallPage)] {
+        mini(v, x, 120.0, w, s, show);
         v.c.text(name, x + w / 2.0, 120.0 + h + 15.0, 0.5, 12.0, Regular, 0.0, MUTED);
         v.zone([x - 10.0, 116.0, w + 20.0, h + 24.0], act);
     }
@@ -70,7 +92,7 @@ pub fn main(v: &mut View, s: &Settings) {
         ("Fundo de ecrã", walls, Act::WallPage),
         ("Relógio do bloqueio", face::STYLES[s.face as usize].into(), Act::FacePage),
         ("Cores", "Destaque, ícones, relógio".into(), Act::ColorPage),
-        ("Ícones", theme::SHAPES[s.shape as usize % 3].0.into(), Act::IconPage),
+        ("Ícones e menu", "Forma e transparência".into(), Act::IconPage),
         ("Barra de estado", format!("Bateria: {}", battery::STYLES[s.battery as usize].to_lowercase()), Act::BarPage),
     ];
     for (name, about, act) in rows {
@@ -176,7 +198,7 @@ pub fn faces(v: &mut View, s: &Settings) {
     v.back("Relógio do bloqueio");
     let w = 136.0;
     let h = w / 390.0 * v.h;
-    mini(v, 195.0 - w / 2.0, 120.0, w, s, true);
+    mini(v, 195.0 - w / 2.0, 120.0, w, s, Show::Lock);
     let mut y = 120.0 + h + 14.0;
     card(v, y, 112.0);
     chips(v, y + 14.0, &face::STYLES[..3], s.face, Act::Face);
@@ -209,15 +231,16 @@ pub fn colors(v: &mut View, s: &Settings) {
 }
 
 pub fn icons(v: &mut View, s: &Settings) {
-    v.back("Ícones");
-    for (i, &app) in s.slots.iter().enumerate() {
-        crate::Ui::app_tile(v.c, app, (16.0 + 91.5 * i as f32, 128.0, 83.5));
-    }
-    card(v, 240.0, 96.0);
-    v.c.text("Forma", 34.0, 265.0, 0.0, 16.0, SemiBold, 0.0, FG);
-    chips(v, 284.0, &theme::SHAPES.map(|s| s.0), s.shape, Act::Shape);
-    switch(v, 348.0, "Nomes dos ícones", s.labels, Act::Labels);
-    swatches(v, 420.0, "Cor dos ícones", s.icon, Act::Icon);
+    v.back("Ícones e menu");
+    let w = 98.0;
+    let h = w / 390.0 * v.h;
+    mini(v, 83.0, 120.0, w, s, Show::Home);
+    mini(v, 209.0, 120.0, w, s, Show::Menu);
+    let y = 120.0 + h + 16.0;
+    choice(v, y, "Forma dos ícones", &theme::SHAPES.map(|s| s.0), s.shape, Act::Shape);
+    choice(v, y + 100.0, "Fundo dos ícones", &theme::TILES, s.tiles, Act::Tiles);
+    choice(v, y + 200.0, "Menu e definições rápidas", &theme::MENUS, s.menu, Act::Menu);
+    switch(v, y + 300.0, "Nomes dos ícones", s.labels, Act::Labels);
 }
 
 #[cfg(test)]
@@ -245,9 +268,12 @@ mod tests {
             face::draw(&mut c, h as f32 / s, &s2, &now);
             all.push(c.pm);
         }
-        let pages: [fn(&mut View, &Settings); 4] = [main, faces, |v, s| bar(v, s, Some((36, true))), |v, s| walls(v, s, 0)];
+        let pages: [fn(&mut View, &Settings); 4] = [main, icons, |v, s| bar(v, s, Some((36, true))), |v, _| {
+            v.c.menu(v.h, 32.0);
+            (0..12).for_each(|i| crate::Ui::app_tile(v.c, i, crate::Ui::drawer_app(i)));
+        }];
         for (i, page) in pages.into_iter().chain(pages).enumerate() {
-            let s2 = Settings { face: 4, wall_lock: 5, wall_home: 5, accent: 8, tint: i > 3, light: i > 3, ..base.clone() };
+            let s2 = Settings { face: 4, tiles: 1, menu: 2, wall_lock: 5, wall_home: if i > 3 { 5 } else { 6 }, accent: 8, tint: i > 3, light: i > 3, ..base.clone() };
             s2.apply();
             let mut c = Canvas::new(w, h, s, &fonts);
             c.fill(crate::SHEET);

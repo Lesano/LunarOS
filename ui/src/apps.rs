@@ -24,6 +24,8 @@ pub enum Act {
     ColorPage,
     IconPage,
     BarPage,
+    Tiles(u8),
+    Menu(u8),
     Hour(u8),
     BarWifi,
     Notices,

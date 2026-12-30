@@ -256,6 +256,86 @@ pub fn warm(ids: [u8; 2], w: usize, h: usize, light: bool) {
     }
 }
 
+type Glass = ((u8, u32, u32, u32, bool), Arc<Pixmap>);
+static GLASS: Mutex<Vec<Glass>> = Mutex::new(Vec::new());
+
+/// O fundo muito desfocado e tingido com `tint` (0xRRGGBB); `keep` é a parte do
+/// fundo que se vê, em 256 avos. Fica guardado, porque os painéis redesenham-se
+/// a cada quadro das animações.
+pub fn glass(id: u8, w: u32, h: u32, tint: u32, keep: u32, light: bool) -> Arc<Pixmap> {
+    let key = (id, w, h, keep, light);
+    let mut all = GLASS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(g) = all.iter().find(|g| g.0 == key) {
+        return g.1.clone();
+    }
+    // Calculado já pequeno: ampliar é metade do desfoque
+    const SW: usize = 40;
+    let sh = (SW * h as usize / w as usize).max(2);
+    let tint = [tint & 255, tint >> 8 & 255, tint >> 16 & 255].map(|v| v as f32);
+    let mut small: Vec<[f32; 3]> = match id {
+        PLAIN => vec![tint; SW * sh],
+        _ => render(id, SW * 4, sh * 4, light).data().chunks(SW * 4 * 4 * 4).fold(vec![[0.0; 3]; SW * sh], {
+            let mut row = 0;
+            move |mut out, four| {
+                for (i, p) in four.chunks(4).enumerate() {
+                    let o = &mut out[row * SW + i % (SW * 4) / 4];
+                    (0..3).for_each(|c| o[c] += p[c] as f32 / 16.0);
+                }
+                row += 1;
+                out
+            }
+        }),
+    };
+    for _ in 0..2 {
+        let old = small.clone();
+        for (i, o) in small.iter_mut().enumerate() {
+            let (x, y) = ((i % SW) as i32, (i / SW) as i32);
+            let mut sum = [0.0; 3];
+            for (dx, dy) in (-2..=2).flat_map(|a| (-2..=2).map(move |b| (a, b))) {
+                let p = old[(y + dy).clamp(0, sh as i32 - 1) as usize * SW + (x + dx).clamp(0, SW as i32 - 1) as usize];
+                (0..3).for_each(|c| sum[c] += p[c] / 25.0);
+            }
+            *o = sum;
+        }
+    }
+    let k = keep as f32 / 256.0;
+    let mut pm = Pixmap::new(w, h).expect("tamanho inválido");
+    let row = w as usize * 4;
+    let part = (h as usize).div_ceil(4);
+    let small = &small;
+    std::thread::scope(|s| {
+        for (n, rows) in pm.data_mut().chunks_mut(part * row).enumerate() {
+            s.spawn(move || {
+                let spot = |v: usize, all: u32, cells: usize| {
+                    let p = ((v as f32 + 0.5) * cells as f32 / all as f32 - 0.5).clamp(0.0, cells as f32 - 1.001);
+                    (p as usize, p.fract())
+                };
+                for (i, line) in rows.chunks_mut(row).enumerate() {
+                    let y = i + n * part;
+                    let (sy, fy) = spot(y, h, sh);
+                    let line_at: Vec<[f32; 3]> = (0..SW).map(|x| blend(small[sy * SW + x], small[(sy + 1) * SW + x], fy)).collect();
+                    for (x, px) in line.chunks_mut(4).enumerate() {
+                        let (sx, fx) = spot(x, w, SW);
+                        let c = blend(line_at[sx], line_at[sx + 1], fx);
+                        let grain = hash(x as i32, y as i32);
+                        (0..3).for_each(|i| px[i] = (tint[i] + (c[i] - tint[i]) * k + grain) as u8);
+                        px[3] = 255;
+                    }
+                }
+            });
+        }
+    });
+    let pm = Arc::new(pm);
+    // Um do tamanho do ecrã e as miniaturas mais recentes
+    if w > 600 {
+        all.retain(|g| g.0.1 <= 600);
+    } else if all.len() > 6 {
+        all.remove(0);
+    }
+    all.push((key, pm.clone()));
+    pm
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

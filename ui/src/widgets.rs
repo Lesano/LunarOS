@@ -1,7 +1,7 @@
 //! Widgets do ecrã inicial: até quatro, por baixo do próximo evento.
 
 use crate::draw::{Canvas, Weight::*};
-use crate::{short, theme, wifi, FG, LINE, MUTED, SURFACE, WIFI_ICON};
+use crate::{short, theme, wifi, FG, LINE, MUTED, WIFI_ICON};
 
 pub const MAX: usize = 4;
 pub const H: f32 = 104.0;
@@ -47,7 +47,7 @@ fn bar(c: &mut Canvas, x: f32, y: f32, w: f32, part: f32) {
 pub fn draw(c: &mut Canvas, id: u8, (x, y, w): (f32, f32, f32), i: &Info) {
     let Some((name, icon)) = ALL.get(id as usize) else { return };
     let (l, r) = (x + 18.0, x + w - 18.0);
-    c.rect(x, y, w, H, theme::radius(), SURFACE);
+    c.tile(x, y, w, H);
     if id == POWER || id == LOCK {
         c.icon(icon, x + w / 2.0 - 15.0, y + 22.0, 30.0, theme::icon());
         c.text(name, x + w / 2.0, y + 76.0, 0.5, 14.0, SemiBold, 0.0, FG);

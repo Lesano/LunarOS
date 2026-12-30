@@ -86,6 +86,43 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Fundo dos menus: a cor da folha ou, se for translúcido, o do início
+    /// desfocado. `round` é o raio dos cantos de baixo.
+    pub fn menu(&mut self, h: f32, round: f32) {
+        let Some((id, keep)) = crate::theme::menu() else {
+            return self.rect(0.0, -40.0, 390.0, self.pm.height() as f32 / self.s + 40.0, round, if round > 0.0 { crate::SURFACE } else { crate::SHEET });
+        };
+        let (w, all) = (self.pm.width(), (h * self.s).round() as u32);
+        let glass = crate::wall::glass(id, w, all, crate::theme::map(crate::SHEET), keep, crate::theme::light());
+        let n = self.pm.data().len().min(glass.data().len());
+        self.pm.data_mut()[..n].copy_from_slice(&glass.data()[..n]);
+        let (r, rows) = (round * self.s, self.pm.height() as usize);
+        for y in rows - (r as usize).min(rows)..rows {
+            let dy = (y as f32 + 0.5 - (rows as f32 - r)).max(0.0);
+            for x in 0..r as usize {
+                let dx = r - x as f32 - 0.5;
+                let k = (r - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0);
+                if k < 1.0 {
+                    for x in [x, w as usize - 1 - x] {
+                        let o = (y * w as usize + x) * 4;
+                        self.pm.data_mut()[o..o + 4].iter_mut().for_each(|v| *v = (*v as f32 * k) as u8);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Cartão de um ícone ou widget, com a transparência escolhida.
+    pub fn tile(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let alpha = crate::theme::tile();
+        let Some(p) = Self::rounded(x, y, w, h, crate::theme::radius()).filter(|_| alpha > 0.0) else { return };
+        let mut c = color(crate::SURFACE);
+        c.set_alpha(alpha);
+        let mut paint = Paint { anti_alias: true, ..Default::default() };
+        paint.set_color(c);
+        self.pm.fill_path(&p, &paint, FillRule::Winding, Transform::from_scale(self.s, self.s), None);
+    }
+
     /// Cola uma imagem com cantos redondos, sem a ampliar.
     pub fn image(&mut self, src: &Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32) {
         let s = self.s;

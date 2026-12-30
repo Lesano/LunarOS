@@ -33,8 +33,8 @@ try:
     swipe(195, 600, 300)
     expect("desbloqueia", home, "20-so-dados")
     swipe(195, 20, 200)
-    expect("definições rápidas", lambda a: a(30, 70) == FG and a(195, 495) == "6b6c75", "21-botao-wifi")
-    tap(100, 96)
+    expect("definições rápidas", lambda a: a(30, 114) == FG and a(195, 405) == "6b6c75", "21-botao-wifi")
+    tap(100, 140)
     listed = lambda a: a(320, 88) == FG and a(25, ROW(0)) == SURFACE and a(25, ROW(2)) == SURFACE and a(25, ROW(3)) == SHEET
     expect("Wi-Fi abre a lista", listed, "22-redes")
     tap(100, ROW(2))

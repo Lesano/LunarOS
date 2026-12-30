@@ -14,6 +14,7 @@ mod face;
 mod hw;
 mod input;
 mod island;
+use island::Kind;
 mod keyboard;
 mod look;
 mod pin;
@@ -51,9 +52,13 @@ const CLOSE: f32 = 0.4;
 /// Quadros pretos antes de apagar a luz, para o painel mostrar o fim
 const BLACK: u8 = 4;
 const WAKE: f32 = 0.28;
-const QS_H: f32 = 520.0;
+const QS_H: f32 = 424.0;
 /// Botão de energia da central
-const POWER_AT: (f32, f32, f32, f32) = (246.0, 408.0, 120.0, 48.0);
+const POWER_AT: (f32, f32, f32, f32) = (332.0, 48.0, 42.0, 42.0);
+const GEAR_AT: (f32, f32, f32, f32) = (282.0, 48.0, 42.0, 42.0);
+/// Barras de brilho e volume: topo de cada uma e altura
+const SLIDERS: [f32; 2] = [266.0, 328.0];
+const SLIDER_H: f32 = 52.0;
 /// Caixa para trocar um ícone: 4 filas de 3
 const CHOICES_H: f32 = 222.0;
 const BAR_H: f32 = 44.0;
@@ -155,13 +160,6 @@ impl Panel {
         self.anim = None;
         self.pos = pos.clamp(0.0, 1.0);
     }
-    /// Linha da camada que aparece na linha `y` do ecrã, se o painel a cobre.
-    fn row(&self, y: usize, rows: usize) -> Option<usize> {
-        if self.pos <= 0.0 {
-            return None;
-        }
-        y.checked_sub(((1.0 - self.pos) * rows as f32) as usize)
-    }
     /// Avança a animação; devolve se algo mudou.
     fn tick(&mut self) -> bool {
         let Some((from, start)) = self.anim else { return false };
@@ -242,7 +240,9 @@ enum Hit {
     /// Tecla do PIN no ecrã de bloqueio
     Pad(char),
     Recent(recents::Zone),
-    Slider,
+    /// 0 brilho, 1 volume
+    Slider(usize),
+    Gear,
     Scrim,
     /// Ecrã de bloqueio: deslizar para cima desbloqueia
     Lock,
@@ -386,6 +386,27 @@ fn dim(dst: &mut [u8], keep: f32) {
 }
 
 /// Põe `src` (com transparência) por cima de `dst`; `alpha` vai de 0 a 256.
+fn blend(dst: &mut [u8], src: &[u8], k: u16) {
+    if k >= 256 {
+        return dst.copy_from_slice(src);
+    }
+    // Só contas de 16 bits, sem saltos: o processador faz 8 de cada vez
+    for (d, s) in dst.iter_mut().zip(src) {
+        *d = ((*s as u16 * k + *d as u16 * (256 - k)) >> 8) as u8;
+    }
+}
+
+/// Como `over`, para camadas quase cheias.
+fn lay(dst: &mut [u8], src: &[u8], k: u16) {
+    for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+        let a = (s[3] as u16 * k) >> 8;
+        let inv = 256 - a - (a >> 7);
+        for c in 0..4 {
+            d[c] = ((s[c] as u16 * k).saturating_add(d[c] as u16 * inv) >> 8) as u8;
+        }
+    }
+}
+
 fn over(dst: &mut [u8], src: &[u8], alpha: u32) {
     if alpha == 0 {
         return;
@@ -517,7 +538,9 @@ struct Ui {
     press: Option<Press>,
     // Camadas prontas; None pede novo desenho
     home_l: Option<Pixmap>,
+    /// Lista de apps: o que tem por cima, e o fundo
     drawer_l: Option<Pixmap>,
+    sheet_l: Option<Pixmap>,
     win_l: Option<Pixmap>,
     qs_l: Option<Pixmap>,
     lock_l: Option<Pixmap>,
@@ -592,6 +615,7 @@ impl Ui {
             press: None,
             home_l: None,
             drawer_l: None,
+            sheet_l: None,
             win_l: None,
             qs_l: None,
             lock_l: None,
@@ -633,7 +657,13 @@ impl Ui {
         cell(i, 3, 25.0, self.h - 152.0, 48.0, 6.0)
     }
     fn toggle(i: usize) -> (f32, f32, f32) {
-        cell(i, 2, 16.0, 60.0, 72.0, 8.0)
+        // Wi-Fi e Bluetooth grandes; os outros numa fila só
+        match i {
+            0 => cell(0, 2, 16.0, 104.0, 72.0, 8.0),
+            2 => cell(1, 2, 16.0, 104.0, 72.0, 8.0),
+            1 => cell(0, 4, 16.0, 184.0, 72.0, 8.0),
+            _ => cell(i - 2, 4, 16.0, 184.0, 72.0, 8.0),
+        }
     }
 
     // --- Desenho das camadas --------------------------------------------
@@ -722,7 +752,7 @@ impl Ui {
     }
 
     fn app_tile(c: &mut Canvas, app: usize, (x, y, w): (f32, f32, f32)) {
-        c.rect(x, y, w, 96.0, theme::radius(), SURFACE);
+        c.tile(x, y, w, 96.0);
         if !theme::labels() {
             return c.icon(APPS[app].1, x + w / 2.0 - 17.0, y + 31.0, 34.0, theme::icon());
         }
@@ -809,14 +839,41 @@ impl Ui {
         c.pm
     }
 
-    fn draw_drawer(&self) -> Pixmap {
+    fn draw_drawer(&mut self) {
+        let mut sheet = Canvas::new(self.w, self.hpx, self.s, &self.fonts);
+        sheet.menu(self.h, 0.0);
         let mut c = Canvas::new(self.w, self.hpx, self.s, &self.fonts);
-        c.fill(SHEET);
         c.text("Todas as apps", 24.0, 78.5, 0.0, 24.0, Bold, 0.0, FG);
         for i in 0..APPS.len() {
             Self::app_tile(&mut c, i, Self::drawer_app(i));
         }
-        c.pm
+        (self.sheet_l, self.drawer_l) = (Some(sheet.pm), Some(c.pm));
+    }
+
+    /// Lista de apps a abrir sobre `dst`: o fundo troca no lugar, e os ícones
+    /// sobem e aparecem, os de baixo um pouco depois. Só depende da posição,
+    /// por isso acompanha o dedo.
+    fn drawer_row(&self, y: usize, dst: &mut [u8]) {
+        let p = self.drawer.pos;
+        let row = dst.len();
+        let sheet = &self.sheet_l.as_ref().expect("camada por preparar").data()[y * row..(y + 1) * row];
+        blend(dst, sheet, (self.drawer_cover() * 256.0) as u16);
+        // Por baixo do último ícone não há nada
+        let (_, last, _) = Self::drawer_app(APPS.len() - 1);
+        let part = y as f32 / self.hpx as f32;
+        let show = ((p - 0.3 - 0.2 * part) / 0.45).clamp(0.0, 1.0);
+        let down = (1.0 - p).powf(1.5) * (90.0 + 130.0 * part) * self.s;
+        let from = y.checked_sub(down as usize).filter(|&f| show > 0.0 && (f as f32) < (last + 98.0) * self.s);
+        if let Some(from) = from {
+            let l = self.drawer_l.as_ref().expect("camada por preparar");
+            lay(dst, &l.data()[from * row..(from + 1) * row], (show * show * (3.0 - 2.0 * show) * 256.0) as u16);
+        }
+    }
+
+    /// Quanto do início a lista de apps já tapou: sai antes de entrarem os ícones.
+    fn drawer_cover(&self) -> f32 {
+        let k = (self.drawer.pos / 0.42).min(1.0);
+        k * (2.0 - k)
     }
 
     fn draw_win(&mut self) -> Pixmap {
@@ -877,8 +934,22 @@ impl Ui {
     fn draw_qs(&self) -> Pixmap {
         let h = (QS_H * self.s).round() as usize;
         let mut c = Canvas::new(self.w, h, self.s, &self.fonts);
-        // Começa acima da camada: só os cantos de baixo ficam arredondados
-        c.rect(0.0, -40.0, 390.0, QS_H + 40.0, 32.0, SURFACE);
+        // Só os cantos de baixo ficam arredondados
+        c.menu(self.h, 32.0);
+        let mut date = self.clock.date.clone();
+        if let Some(first) = date.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
+        c.text(&date, 24.0, 61.0, 0.0, 16.0, SemiBold, 0.0, FG);
+        if let Some((level, _)) = self.battery {
+            let (state, left) = hw::state(self.battery);
+            c.text(&format!("{level}% · {}", left.unwrap_or(state.into())), 24.0, 82.0, 0.0, 12.5, Regular, 0.0, MUTED);
+        }
+        for ((x, y, w, h), icon) in [(GEAR_AT, APPS[SETTINGS].1), (POWER_AT, widgets::POWER_ICON)] {
+            c.rect(x, y, w, h, h / 2.0, 0x24252c);
+            c.icon(icon, x + w / 2.0 - 9.5, y + h / 2.0 - 9.5, 19.0, FG);
+        }
+
         for (i, (name, icon)) in TOGGLES.iter().enumerate() {
             let (x, y, w) = Self::toggle(i);
             let on = if i == 0 { self.wifi.status.on } else { self.on[i] };
@@ -889,32 +960,37 @@ impl Ui {
             };
             c.rect(x, y, w, 72.0, 24.0, bg);
             let size = 22.0 * self.look.pop[i].x.clamp(0.4, 1.6);
-            let (ix, iy) = (x + 29.0 - size / 2.0, y + 36.0 - size / 2.0);
+            let small = i != 0 && i != 2;
+            let (mx, my) = if small { (x + w / 2.0, y + 27.0) } else { (x + 29.0, y + 36.0) };
+            let (ix, iy) = (mx - size / 2.0, my - size / 2.0);
             if i == 0 && self.wifi.status.connected().is_some() {
                 wifi::draw_icon(&mut c, ix, iy, size, self.look.level.x, fg, mix(fg, bg, 0.72));
             } else {
                 c.icon(icon, ix, iy, size, fg);
             }
+            if small {
+                let name = ["", "Dados", "", "Lanterna", "Silêncio", "Voo"][i];
+                c.text(name, mx, y + 54.0, 0.5, 11.5, Regular, 0.0, fg);
+                continue;
+            }
             c.text(name, x + 52.0, y + 28.0, 0.0, 14.0, SemiBold, 0.0, fg);
             // O Wi-Fi abre a lista de redes; por baixo, a rede em uso
             let state = match (i, on) {
-                (MOBILE, _) => "Sem suporte",
                 (0, true) => self.wifi.status.connected().unwrap_or("Escolher rede"),
                 (_, true) => "Ligado",
                 _ => "Desligado",
             };
             c.text(&short(state, 16), x + 52.0, y + 47.0, 0.0, 12.0, Regular, 0.0, sub);
         }
-        c.text("Brilho", 24.0, 329.0, 0.0, 14.0, Regular, 0.0, FG);
-        let x = 34.0 + 322.0 * self.bright;
-        c.rect(24.0, 363.0, 342.0, 6.0, 3.0, 0x3a3b44);
-        c.rect(24.0, 363.0, x - 24.0, 6.0, 3.0, theme::accent());
-        c.rect(x - 10.0, 356.0, 20.0, 20.0, 10.0, theme::accent());
-        let (x, y, w, h) = POWER_AT;
-        c.rect(x, y, w, h, h / 2.0, 0x24252c);
-        c.icon(widgets::POWER_ICON, x + 16.0, y + h / 2.0 - 10.0, 20.0, FG);
-        c.text("Desligar", x + 44.0, y + h / 2.0, 0.0, 14.0, SemiBold, 0.0, FG);
-        c.rect(173.0, 493.5, 44.0, 5.0, 2.5, GRIP);
+
+        const SUN: &str = "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.6 5.6l1.1 1.1M17.3 17.3l1.1 1.1M5.6 18.4l1.1-1.1M17.3 6.7l1.1-1.1";
+        let sound = self.volume as f32 / VOLUME_STEPS as f32;
+        for (y, level, icon) in [(SLIDERS[0], self.bright, SUN), (SLIDERS[1], sound, self.speaker())] {
+            c.rect(16.0, y, 358.0, SLIDER_H, 22.0, 0x24252c);
+            c.rect(16.0, y, 52.0 + 306.0 * level, SLIDER_H, 22.0, theme::accent());
+            c.icon(icon, 31.0, y + SLIDER_H / 2.0 - 11.0, 22.0, BG);
+        }
+        c.rect(173.0, QS_H - 21.0, 44.0, 5.0, 2.5, GRIP);
         c.pm
     }
 
@@ -1003,7 +1079,7 @@ impl Ui {
             self.home_l = Some(self.draw_home());
         }
         if self.drawer.pos > 0.0 && self.drawer_l.is_none() {
-            self.drawer_l = Some(self.draw_drawer());
+            self.draw_drawer();
         }
         if self.rec.pos > 0.0 {
             self.recents.render(&mut self.rec_l, self.w, self.hpx, self.s, &self.fonts);
@@ -1030,7 +1106,7 @@ impl Ui {
         if self.home_l.is_none() {
             self.home_l = Some(self.draw_home());
         } else if self.drawer_l.is_none() {
-            self.drawer_l = Some(self.draw_drawer());
+            self.draw_drawer();
         } else if self.qs_l.is_none() {
             self.qs_l = Some(self.draw_qs());
         } else if self.lock_l.is_none() {
@@ -1257,10 +1333,12 @@ impl Ui {
                 dst.copy_from_slice(at(&self.rec_l, y, row));
                 return self.paint_win(y, dst);
             }
-            dst.copy_from_slice(match self.drawer.row(y, self.hpx) {
-                Some(r) => at(&self.drawer_l, r, row),
-                None => at(&self.home_l, y, row),
-            });
+            if self.drawer_cover() < 1.0 {
+                dst.copy_from_slice(at(&self.home_l, y, row));
+            }
+            if self.drawer.pos > 0.0 {
+                self.drawer_row(y, dst);
+            }
             if self.rec.pos > 0.0 {
                 let k = (self.rec.pos * 256.0) as u32;
                 for (d, s) in dst.iter_mut().zip(at(&self.rec_l, y, row)) {
@@ -1322,9 +1400,11 @@ impl Ui {
         if self.qs.open {
             return match p.1 {
                 y if y >= QS_H => Hit::Scrim,
-                y if y >= QS_H - 48.0 => Hit::QsBar,
-                y if (342.0..390.0).contains(&y) => Hit::Slider,
-                _ if inside(p, POWER_AT.0, POWER_AT.1, POWER_AT.2, POWER_AT.3) => Hit::Power,
+                y if y >= QS_H - 40.0 => Hit::QsBar,
+                y if y >= SLIDERS[1] - 5.0 => Hit::Slider(1),
+                y if y >= SLIDERS[0] - 5.0 => Hit::Slider(0),
+                _ if inside(p, GEAR_AT.0 - 4.0, GEAR_AT.1 - 4.0, 50.0, 50.0) => Hit::Gear,
+                _ if inside(p, POWER_AT.0 - 4.0, POWER_AT.1 - 4.0, 54.0, 50.0) => Hit::Power,
                 _ => grid(6, 72.0, &Self::toggle).map_or(Hit::Nothing, Hit::Toggle),
             };
         }
@@ -1379,6 +1459,7 @@ impl Ui {
     fn forget_all(&mut self) {
         wall::warm([self.prefs.wall_lock, self.prefs.wall_home], self.w, self.hpx, self.prefs.light);
         self.forget_layers();
+        self.sheet_l = None;
         (self.drawer_l, self.win_l, self.qs_l, self.menu_l, self.pad_l, self.rec_l) = (None, None, None, None, None, None);
         self.recents.forget_shots();
     }
@@ -1535,38 +1616,39 @@ impl Ui {
         pulled.then(|| REST.saturating_sub(p.rest.1.elapsed()))
     }
 
-    fn change_volume(&mut self, up: bool) {
-        self.volume = (self.volume + if up { 1 } else { -1 }).clamp(0, VOLUME_STEPS);
-        const SPEAKER: &str = "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z";
-        const LOW: &str = "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.5 4.5 0 0 1 0 6";
-        const HIGH: &str = "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11";
-        let level = self.volume as f32 / VOLUME_STEPS as f32;
-        self.island.show(island::Notice {
-            icon: match self.volume {
-                0 => SPEAKER,
-                v if v * 2 <= VOLUME_STEPS => LOW,
-                _ => HIGH,
-            },
-            name: String::new(),
-            state: format!("{:.0}", level * 100.0),
-            level: Some(level),
-        });
+    fn speaker(&self) -> &'static str {
+        match self.volume {
+            0 => "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z",
+            v if v * 2 <= VOLUME_STEPS => "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.5 4.5 0 0 1 0 6",
+            _ => "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11",
+        }
     }
 
-    fn announce(&mut self, icon: &'static str, name: &str, state: &str) {
-        self.island.show(island::Notice { icon, name: short(name, 18), state: state.into(), level: None });
+    fn change_volume(&mut self, up: bool) {
+        self.volume = (self.volume + if up { 1 } else { -1 }).clamp(0, VOLUME_STEPS);
+        if self.qs.open {
+            // A barra já está à vista: a ilha só repetia
+            self.qs_l = None;
+            return;
+        }
+        let level = self.volume as f32 / VOLUME_STEPS as f32;
+        self.island.show(island::Notice { icon: self.speaker(), name: "Volume".into(), kind: Kind::Level(level) });
+    }
+
+    fn announce(&mut self, icon: &'static str, name: &str, kind: Kind) {
+        self.island.show(island::Notice { icon, name: short(name, 18), kind });
     }
 
     fn set_battery(&mut self, b: Option<(u8, bool)>) {
         if let (Some((_, was)), Some((level, is))) = (self.battery, b) {
             if was != is {
                 let icon = "M13 3L5 13.5h6L10 21l8-10.5h-6z";
-                self.announce(icon, if is { "Carregador ligado" } else { "Carregador desligado" }, &format!("{level} %"));
+                self.announce(icon, "Carregador", Kind::Short(format!("{level}%"), is));
             }
         }
         if let (Some((was, _)), Some((level, false))) = (self.battery, b) {
             if [15, 5].iter().any(|&n| was > n && level <= n) {
-                self.announce("M7 6h10v15H7zM10 3h4v3h-4zM12 10v4M12 17v.1", "Bateria fraca", &format!("{level} %"));
+                self.announce("M7 6h10v15H7zM10 3h4v3h-4zM12 10v4M12 17v.1", "Bateria fraca", Kind::Text(format!("{level}%")));
                 self.vibrate(120);
             }
             // Desligar em ordem antes que a energia falte a meio de uma escrita
@@ -1697,8 +1779,8 @@ impl Ui {
         }
         let after = self.wifi.status.connected().map(String::from);
         match (before, after) {
-            (a, Some(n)) if a.as_ref() != Some(&n) => self.announce(WIFI_ICON, &n, "Ligado"),
-            (Some(_), None) => self.announce(WIFI_ICON, "Wi-Fi", "Desligado"),
+            (a, Some(n)) if a.as_ref() != Some(&n) => self.announce(WIFI_ICON, &n, Kind::Switch(true)),
+            (Some(_), None) => self.announce(WIFI_ICON, "Wi-Fi", Kind::Switch(false)),
             _ => {}
         }
         (self.qs_l, self.bars) = (None, None);
@@ -1712,10 +1794,15 @@ impl Ui {
         self.app == WIFI && self.win.open && !self.off && !self.lock.open
     }
 
-    fn slide_brightness(&mut self, x: f32) {
-        self.bright = ((x - 34.0) / 322.0).clamp(0.0, 1.0);
+    fn slide(&mut self, which: usize, x: f32) {
+        let level = ((x - 42.0) / 306.0).clamp(0.0, 1.0);
         self.qs_l = None;
-        self.light.set(Some(self.bright));
+        if which == 0 {
+            self.bright = level;
+            self.light.set(Some(level));
+        } else {
+            self.volume = (level * VOLUME_STEPS as f32).round() as i32;
+        }
     }
 
     /// Botão de ligar: um toque apaga e bloqueia, ou acende; segurar abre o menu.
@@ -1820,8 +1907,8 @@ impl Ui {
             Event::Down(x, y, time) => {
                 let p = (x * 390.0, y * self.h);
                 let hit = self.hit(p);
-                if hit == Hit::Slider {
-                    self.slide_brightness(p.0);
+                if let Hit::Slider(i) = hit {
+                    self.slide(i, p.0);
                 }
                 if hit == Hit::Pill && self.win.open {
                     self.shoot();
@@ -1905,7 +1992,7 @@ impl Ui {
                         }
                         self.back.out.to = to;
                     }
-                    Hit::Slider => self.slide_brightness(p.0),
+                    Hit::Slider(i) => self.slide(i, p.0),
                     Hit::Term(_) => {
                         self.term.drag(dy);
                     }
@@ -1955,7 +2042,7 @@ impl Ui {
                 self.pad.go(show);
             }
             Hit::Lock => self.lock.go(dy > -60.0),
-            Hit::Slider => {
+            Hit::Slider(_) => {
                 self.prefs.bright = self.bright;
                 self.prefs.save();
             }
@@ -2039,17 +2126,24 @@ impl Ui {
                     self.vibrate(20);
                     if i == TORCH && !hw::torch(self.on[i]) {
                         self.on[i] = false;
-                        self.announce(TOGGLES[i].1, TOGGLES[i].0, "Não disponível");
+                        self.announce(TOGGLES[i].1, TOGGLES[i].0, Kind::Text("Não disponível".into()));
                         return;
                     }
                     self.look.pop[i].v = if self.on[i] { 9.0 } else { -6.0 };
                     let (name, icon) = TOGGLES[i];
-                    self.announce(icon, name, if self.on[i] { "Ligado" } else { "Desligado" });
+                    self.announce(icon, name, Kind::Switch(self.on[i]));
                     self.qs_l = None;
                     self.forget_layers();
                 }
                 Hit::Scrim => self.qs.go(false),
                 Hit::MenuScrim => self.menu.go(false),
+                Hit::Gear => {
+                    self.shoot();
+                    self.prefs_app.open();
+                    self.win_l = None;
+                    self.qs.go(false);
+                    self.launch(SETTINGS, [GEAR_AT.0, GEAR_AT.1, GEAR_AT.2, GEAR_AT.3, 21.0]);
+                }
                 Hit::PowerOff => self.confirm(0, libc::LINUX_REBOOT_CMD_POWER_OFF),
                 Hit::Restart => self.confirm(1, libc::LINUX_REBOOT_CMD_RESTART),
                 Hit::Nothing | Hit::Home => self.set_edit(None),
@@ -2177,7 +2271,7 @@ impl Ui {
                 self.lit = Some(Instant::now());
                 self.light.set(Some(self.bright));
             }
-            self.announce(APPS[CLOCK].1, "Temporizador", "Terminou");
+            self.announce(APPS[CLOCK].1, "Temporizador", Kind::Text("Terminou".into()));
             self.island.hold(Duration::from_secs(20));
             (self.win_l, e) = (None, true);
         }

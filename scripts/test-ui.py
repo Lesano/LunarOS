@@ -21,7 +21,7 @@ try:
     drawer = lambda a: a(10, 2) == SHEET and a(30, 200) == SURFACE
     expect("abre todas as apps", drawer, "2-todas-as-apps")
     swipe(195, 80, 300, release=False)
-    expect("barras ficam fixas", lambda a: a(10, 150) == BG and a(10, 300) == SHEET and a(195, H - 11) == FG
+    expect("barras ficam fixas", lambda a: a(10, 300) not in (BG, SHEET) and a(195, H - 11) == FG
            and FG in {a(x / 4, 22) for x in range(1200, 1470)}, "11-menu-a-abrir")
     pos(195, 80); btn(False)
     expect("lista volta", drawer)
@@ -46,23 +46,23 @@ try:
     swipe(195, H - 11, H - 200)
     expect("lista: deslizar volta ao início", home)
     swipe(195, 20, 200)
-    qs = lambda a: a(30, 70) == FG and a(195, 495) == "6b6c75"
-    expect("deslizar abre definições", lambda a: qs(a) and a(30, 230) == "24252c", "4-definicoes-rapidas")
-    tap(100, 260)
-    expect("botão liga", lambda a: qs(a) and a(30, 230) == FG)
+    qs = lambda a: a(30, 114) == FG and a(195, 405) == "6b6c75"
+    expect("deslizar abre definições", lambda a: qs(a) and a(212, 230) == "24252c", "4-definicoes-rapidas")
+    tap(240, 220)
+    expect("botão liga", lambda a: qs(a) and a(212, 230) == FG)
     # Avisos à esquerda, depois da hora: conta pontos claros em x=67..139
     def notices(a):
         w = a.size[0]
         return sum(a.px[(y * w + x) * 3] > 150 for y in range(36, 84) for x in range(186, 386))
     time.sleep(3)  # a ilha tapa os avisos por um momento
     one = notices(shot())
-    tap(100, 180)
+    tap(290, 140)
     expect("Bluetooth aparece à esquerda", lambda a: qs(a) and notices(a) > one + 50 > 50, "16-avisos")
-    tap(100, 180)
+    tap(290, 140)
     expect("Bluetooth sai", lambda a: qs(a) and notices(a) == one)
-    tap(280, 366)
-    expect("brilho", lambda a: a(280, 366) == FG and a(300, 366) == "3a3b44", "5-brilho")
-    swipe(195, 495, 380)
+    tap(280, 292)
+    expect("brilho", lambda a: a(290, 292) == FG and a(330, 292) == "24252c", "5-brilho")
+    swipe(195, 405, 290)
     expect("deslizar fecha definições", home)
     swipe(195, 20, 300, release=False)
     expect("painel segue o dedo", lambda a: a(195, 5) == SURFACE and a(195, 270) == SURFACE and a(195, 290) != SURFACE

@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Ecrã do Wi-Fi no QEMU, com redes a fingir (lunar.wifi=demo)."""
+from painel import *
+
+ROW = lambda i: 142 + 64 * i + 28
+BOARD = H - 46 - 275
+ROWS = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"]
+
+def key(c):
+    for r, chars in enumerate(ROWS):
+        if c in chars:
+            left = (390 - len(chars) * 38.6 + 5) / 2
+            return left + chars.index(c) * 38.6 + 16.8, BOARD + r * 55 + 24
+
+def write(text):
+    for c in text:
+        if c.isupper():
+            tap(28, BOARD + 3 * 55 + 24, 0.03)
+        tap(*key(c.lower()), 0.03)
+
+join = lambda: tap(340, BOARD + 4 * 55 + 24)
+def count(a, x1, y1, x2, y2, cond):
+    k, w = W / a.size[0], a.size[0]
+    return sum(cond(a.px[(y * w + x) * 3:(y * w + x) * 3 + 3])
+               for y in range(int(y1 / k), int(y2 / k)) for x in range(int(x1 / k), int(x2 / k)))
+bright = lambda c: c[0] > 200
+red = lambda c: c[0] > 200 and c[2] < 130
+wifi_icon = lambda a: count(a, 316, 12, 335, 32, bright)
+
+try:
+    start()
+    expect("começa bloqueado", lock)
+    swipe(195, 600, 300)
+    expect("desbloqueia", home, "20-so-dados")
+    swipe(195, 20, 200)
+    expect("definições rápidas", lambda a: a(30, 70) == FG and a(195, 495) == "6b6c75", "21-botao-wifi")
+    tap(100, 96)
+    listed = lambda a: a(320, 88) == FG and a(25, ROW(0)) == SURFACE and a(25, ROW(2)) == SURFACE and a(25, ROW(3)) == SHEET
+    expect("Wi-Fi abre a lista", listed, "22-redes")
+    tap(100, ROW(2))
+    asks = lambda a: a(30, 192) == SURFACE and a(300, BOARD + 4 * 55 + 6) == FG
+    expect("rede protegida pede palavra-passe", asks, "23-teclado")
+    write("abc"); join(); time.sleep(0.5)
+    expect("curta demais não liga", asks, "24-a-escrever")
+    write("defgh"); join()
+    expect("palavra-passe errada avisa", lambda a: listed(a) and count(a, 34, ROW(0), 200, ROW(0) + 24, red) > 100, "25-errada")
+    tap(100, ROW(0))
+    expect("volta a perguntar", asks)
+    caps = lambda: tap(28, BOARD + 3 * 55 + 24, 0.03)
+    caps_on = lambda a: a(8, BOARD + 3 * 55 + 24) == FG
+    caps(); caps()
+    write("ab")
+    expect("duplo toque prende as maiúsculas", caps_on, "30-maiusculas-presas")
+    caps()
+    expect("outro toque solta-as", lambda a: asks(a) and not caps_on(a))
+    for _ in "ab":
+        tap(360, BOARD + 3 * 55 + 24, 0.03)
+    write("Lunar123")
+    tap(346, 192)
+    expect("mostra o que se escreve", asks, "26-mostrar")
+    join()
+    joined = lambda a: a(25, ROW(0)) == FG and a(25, ROW(1)) == SURFACE
+    expect("liga", joined, "27-ligado")
+    tap(28, 88)
+    tap(100, ROW(2))
+    time.sleep(1.5)
+    expect("rede aberta liga sem perguntar", joined, "28-aberta")
+    tap(340, 88)
+    expect("desligar esconde a lista", lambda a: a(320, 88) != FG and a(25, ROW(0)) == SHEET, "29-desligado")
+    swipe(195, H - 11, H - 250)
+    expect("volta ao início", home)
+    log = log_file.read_bytes()
+    check("sem reinícios nem erros", b"encerrado" not in log and b"erro" not in log)
+finally:
+    finish()

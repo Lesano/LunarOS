@@ -1,0 +1,244 @@
+//! Desenho em coordenadas do design (390 de largura), ampliado para a tela.
+
+use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont};
+use kurbo::{BezPath, PathEl};
+use tiny_skia::*;
+
+#[derive(Clone, Copy)]
+pub enum Weight {
+    Light,
+    Regular,
+    SemiBold,
+    Bold,
+}
+
+pub struct Fonts([FontRef<'static>; 4]);
+
+impl Fonts {
+    pub fn load() -> Self {
+        let f = |b: &'static [u8]| FontRef::try_from_slice(b).expect("fonte inválida");
+        Self([
+            f(include_bytes!("../fonts/Inter-Light.otf")),
+            f(include_bytes!("../fonts/Inter-Regular.otf")),
+            f(include_bytes!("../fonts/Inter-SemiBold.otf")),
+            f(include_bytes!("../fonts/Inter-Bold.otf")),
+        ])
+    }
+}
+
+impl Fonts {
+    pub fn width(&self, c: char, size: f32) -> f32 {
+        let f = &self.0[Weight::Regular as usize];
+        f.h_advance_unscaled(f.glyph_id(c)) / f.units_per_em().unwrap_or(1000.0) * size
+    }
+}
+
+/// Cor 0xRRGGBB. Vermelho e azul vão trocados porque a tela usa BGRX; assim
+/// o quadro pronto é copiado sem conversão.
+fn color(hex: u32) -> Color {
+    let hex = crate::theme::map(hex);
+    Color::from_rgba8(hex as u8, (hex >> 8) as u8, (hex >> 16) as u8, 255)
+}
+
+pub struct Canvas<'a> {
+    pub pm: Pixmap,
+    pub s: f32,
+    fonts: &'a Fonts,
+}
+
+impl<'a> Canvas<'a> {
+    /// Recebe o tamanho em pixels reais.
+    pub fn new(w: usize, h: usize, s: f32, fonts: &'a Fonts) -> Self {
+        Self { pm: Pixmap::new(w as u32, h as u32).expect("tamanho inválido"), s, fonts }
+    }
+
+    /// Volta a usar uma camada já criada, sem pedir memória nova.
+    pub fn reuse(pm: Pixmap, s: f32, fonts: &'a Fonts) -> Self {
+        Self { pm, s, fonts }
+    }
+
+    /// Largura de cada letra (peso normal), em unidades do design.
+    pub fn measure(&self, size: f32) -> impl Fn(char) -> f32 + 'a {
+        let fonts = self.fonts;
+        move |c| fonts.width(c, size)
+    }
+
+    pub fn fill(&mut self, hex: u32) {
+        self.pm.fill(color(hex));
+    }
+
+    fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
+        let r = r.min(w / 2.0).min(h / 2.0);
+        let k = r * 0.5523;
+        let (x2, y2) = (x + w, y + h);
+        let mut p = PathBuilder::new();
+        p.move_to(x + r, y);
+        p.line_to(x2 - r, y);
+        p.cubic_to(x2 - r + k, y, x2, y + r - k, x2, y + r);
+        p.line_to(x2, y2 - r);
+        p.cubic_to(x2, y2 - r + k, x2 - r + k, y2, x2 - r, y2);
+        p.line_to(x + r, y2);
+        p.cubic_to(x + r - k, y2, x, y2 - r + k, x, y2 - r);
+        p.line_to(x, y + r);
+        p.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
+        p.close();
+        p.finish()
+    }
+
+    /// Forma presa ao topo do ecrã, com os cantos de cima abertos para fora,
+    /// como se escorresse do recorte. `line` é o contorno.
+    #[allow(clippy::too_many_arguments)]
+    pub fn drop(&mut self, x: f32, w: f32, h: f32, r: f32, flare: f32, hex: u32, line: u32) {
+        let r = r.min(w / 2.0).min(h - flare);
+        let (k, f) = (r * 0.5523, flare * 0.5523);
+        let x2 = x + w;
+        let mut p = PathBuilder::new();
+        p.move_to(x - flare, 0.0);
+        p.cubic_to(x - flare + f, 0.0, x, flare - f, x, flare);
+        p.line_to(x, h - r);
+        p.cubic_to(x, h - r + k, x + r - k, h, x + r, h);
+        p.line_to(x2 - r, h);
+        p.cubic_to(x2 - r + k, h, x2, h - r + k, x2, h - r);
+        p.line_to(x2, flare);
+        p.cubic_to(x2, flare - f, x2 + flare - f, 0.0, x2 + flare, 0.0);
+        let Some(p) = p.finish() else { return };
+        let t = Transform::from_scale(self.s, self.s);
+        self.pm.fill_path(&p, &Self::paint(hex), FillRule::Winding, t, None);
+        self.pm.stroke_path(&p, &Self::paint(line), &Stroke { width: 1.0, ..Default::default() }, t, None);
+    }
+
+    fn paint(hex: u32) -> Paint<'static> {
+        let mut p = Paint { anti_alias: true, ..Default::default() };
+        p.set_color(color(hex));
+        p
+    }
+
+    pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, hex: u32) {
+        if let Some(p) = Self::rounded(x, y, w, h, r) {
+            let t = Transform::from_scale(self.s, self.s);
+            self.pm.fill_path(&p, &Self::paint(hex), FillRule::Winding, t, None);
+        }
+    }
+
+    /// Como `rect`, mas só pinta até `cut` a partir da esquerda.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rect_clip(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, cut: f32, hex: u32) {
+        let t = Transform::from_scale(self.s, self.s);
+        let Some(mut mask) = Mask::new(self.pm.width(), self.pm.height()) else { return };
+        let Some(clip) = Rect::from_xywh(x, y, cut.max(0.1), h) else { return };
+        mask.fill_path(&PathBuilder::from_rect(clip), FillRule::Winding, true, t);
+        if let Some(p) = Self::rounded(x, y, w, h, r) {
+            self.pm.fill_path(&p, &Self::paint(hex), FillRule::Winding, t, Some(&mask));
+        }
+    }
+
+    /// Lua de raio `r`. `lit` vai de 0 (nova) a 1 (cheia), a crescer pela direita.
+    pub fn moon(&mut self, cx: f32, cy: f32, r: f32, lit: f32, dark: u32, light: u32) {
+        self.rect(cx - r, cy - r, 2.0 * r, 2.0 * r, r, dark);
+        let k = 0.5523;
+        // Sombra: meia elipse que passa do bordo direito ao esquerdo
+        let e = r * (1.0 - 2.0 * lit.clamp(0.0, 1.0));
+        let mut p = PathBuilder::new();
+        p.move_to(cx, cy - r);
+        p.cubic_to(cx + r * k, cy - r, cx + r, cy - r * k, cx + r, cy);
+        p.cubic_to(cx + r, cy + r * k, cx + r * k, cy + r, cx, cy + r);
+        p.cubic_to(cx + e * k, cy + r, cx + e, cy + r * k, cx + e, cy);
+        p.cubic_to(cx + e, cy - r * k, cx + e * k, cy - r, cx, cy - r);
+        p.close();
+        if let Some(p) = p.finish().filter(|_| lit > 0.01) {
+            let t = Transform::from_scale(self.s, self.s);
+            self.pm.fill_path(&p, &Self::paint(light), FillRule::Winding, t, None);
+        }
+    }
+
+    /// Raio cheio, de altura `h`.
+    pub fn bolt(&mut self, x: f32, y: f32, h: f32, hex: u32) {
+        let mut p = PathBuilder::new();
+        let k = h / 10.0;
+        p.move_to(x + 4.4 * k, y);
+        for (px, py) in [(0.4, 5.7), (3.0, 5.7), (2.3, 10.0), (6.6, 4.1), (3.9, 4.1)] {
+            p.line_to(x + px * k, y + py * k);
+        }
+        p.close();
+        if let Some(p) = p.finish() {
+            let t = Transform::from_scale(self.s, self.s);
+            self.pm.fill_path(&p, &Self::paint(hex), FillRule::Winding, t, None);
+        }
+    }
+
+    /// Contorno por dentro do retângulo, como no CSS.
+    pub fn outline(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, width: f32, hex: u32) {
+        let i = width / 2.0;
+        if let Some(p) = Self::rounded(x + i, y + i, w - width, h - width, r - i) {
+            let st = Stroke { width, ..Default::default() };
+            let t = Transform::from_scale(self.s, self.s);
+            self.pm.stroke_path(&p, &Self::paint(hex), &st, t, None);
+        }
+    }
+
+    /// Ícone 24x24 em traço, a partir de um caminho SVG.
+    pub fn icon(&mut self, svg: &str, x: f32, y: f32, size: f32, hex: u32) {
+        let Ok(bez) = BezPath::from_svg(svg) else { return };
+        let mut p = PathBuilder::new();
+        for el in bez.elements() {
+            match *el {
+                PathEl::MoveTo(a) => p.move_to(a.x as f32, a.y as f32),
+                PathEl::LineTo(a) => p.line_to(a.x as f32, a.y as f32),
+                PathEl::QuadTo(a, b) => p.quad_to(a.x as f32, a.y as f32, b.x as f32, b.y as f32),
+                PathEl::CurveTo(a, b, c) => p.cubic_to(
+                    a.x as f32, a.y as f32, b.x as f32, b.y as f32, c.x as f32, c.y as f32,
+                ),
+                PathEl::ClosePath => p.close(),
+            }
+        }
+        let Some(p) = p.finish() else { return };
+        let st = Stroke {
+            width: 1.7,
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Default::default()
+        };
+        let k = self.s * size / 24.0;
+        let t = Transform::from_row(k, 0.0, 0.0, k, x * self.s, y * self.s);
+        self.pm.stroke_path(&p, &Self::paint(hex), &st, t, None);
+    }
+
+    /// Texto centrado na vertical em `cy`. `align`: 0 esquerda, 0.5 centro, 1 direita.
+    #[allow(clippy::too_many_arguments)]
+    pub fn text(&mut self, t: &str, x: f32, cy: f32, align: f32, size: f32, w: Weight, spacing: f32, hex: u32) {
+        let fonts = self.fonts;
+        let font = &fonts.0[w as usize];
+        let px = size * self.s;
+        // PxScale mede a altura da linha; o CSS mede o "em"
+        let scale = PxScale::from(px * font.height_unscaled() / font.units_per_em().unwrap_or(1000.0));
+        let scaled = font.as_scaled(scale);
+        let advance = |c: char| scaled.h_advance(font.glyph_id(c)) + spacing * self.s;
+        let mut pen = x * self.s - t.chars().map(advance).sum::<f32>() * align;
+        // 0.727: altura das maiúsculas na Inter
+        let base = (cy * self.s + px * 0.727 / 2.0).round();
+        let hex = crate::theme::map(hex);
+        let rgb = [hex as u8, (hex >> 8) as u8, (hex >> 16) as u8];
+        let (pw, ph) = (self.pm.width() as i32, self.pm.height() as i32);
+        let data = self.pm.data_mut();
+        for c in t.chars() {
+            let glyph = font.glyph_id(c).with_scale_and_position(scale, point(pen, base));
+            pen += advance(c);
+            let Some(shape) = font.outline_glyph(glyph) else { continue };
+            let b = shape.px_bounds();
+            let (left, top) = (b.min.x as i32, b.min.y as i32);
+            shape.draw(|gx, gy, cover| {
+                let (gx, gy) = (left + gx as i32, top + gy as i32);
+                if gx < 0 || gy < 0 || gx >= pw || gy >= ph {
+                    return;
+                }
+                let a = (cover.clamp(0.0, 1.0) * 255.0) as u32;
+                let o = ((gy * pw + gx) * 4) as usize;
+                for k in 0..3 {
+                    let d = data[o + k] as u32;
+                    data[o + k] = ((rgb[k] as u32 * a + d * (255 - a) + 127) / 255) as u8;
+                }
+                data[o + 3] = (a + data[o + 3] as u32 * (255 - a) / 255) as u8;
+            });
+        }
+    }
+}

@@ -1,0 +1,4 @@
+/build/
+/third_party/
+target/
+__pycache__/

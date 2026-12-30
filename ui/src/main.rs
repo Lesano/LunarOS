@@ -1,0 +1,1931 @@
+//! Interface do LunarOS: tela "Dia a dia".
+//!
+//! Cada painel é desenhado uma vez numa camada; durante os gestos e as
+//! animações as camadas são só copiadas, o que é leve o bastante para a CPU.
+
+mod apps;
+mod display;
+mod draw;
+mod hw;
+mod input;
+mod island;
+mod keyboard;
+mod pin;
+mod recents;
+mod settings;
+mod spring;
+mod term;
+mod theme;
+mod terminal;
+mod wifi;
+mod window;
+
+use draw::{Canvas, Fonts, Weight::*};
+use input::Event;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use apps::Act;
+use spring::{mix, Spring};
+use tiny_skia::Pixmap;
+
+const BG: u32 = 0x08090c;
+const FG: u32 = 0xe8e4d8;
+const MUTED: u32 = 0xa5a196;
+const SURFACE: u32 = 0x15161b;
+const SHEET: u32 = 0x101116;
+const LINE: u32 = 0x2c2d33;
+const GRIP: u32 = 0x6b6c75;
+
+const ANIM: f32 = 0.32;
+const QS_H: f32 = 520.0;
+/// Caixa para trocar um ícone: 4 filas de 3
+const CHOICES_H: f32 = 222.0;
+const BAR_H: f32 = 44.0;
+const PILL_H: f32 = 24.0;
+const LONG_PRESS: Duration = Duration::from_millis(500);
+/// Segurar o botão de ligar abre o menu
+const POWER_HOLD: Duration = Duration::from_millis(600);
+const RESCAN: Duration = Duration::from_secs(2);
+/// 60 quadros por segundo
+const FRAME: Duration = Duration::from_micros(16_600);
+
+const APPS: [(&str, &str); 12] = [
+    ("Telefone", "M5 3h4l2 5-2.5 1.5a11 11 0 0 0 6 6L16 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 5a2 2 0 0 1 2-2z"),
+    ("Mensagens", "M3 6h18v12H3zM3 7l9 7 9-7"),
+    ("Câmara", "M3 8h4l2-3h6l2 3h4v11H3zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"),
+    ("Música", "M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"),
+    ("Galeria", "M3 4h18v16H3zM3 17l5-5 4 4 3-3 6 6"),
+    ("Notas", "M6 3h9l4 4v14H6zM9 11h7M9 15h7"),
+    ("Calendário", "M4 5h16v16H4zM4 10h16M8 3v4M16 3v4"),
+    ("Browser", "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c3 3 3 15 0 18-3-3-3-15 0-18"),
+    ("Relógio", "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2"),
+    ("Terminal", "M3 5h18v14H3zM7 10l3 2.5L7 15M12.5 15H17"),
+    ("Definições", "M4 7h9M17 7h3M4 17h3M11 17h9M15 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM9 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"),
+    ("Calculadora", "M6 3h12v18H6zM9 7h6M9 12h.1M12 12h.1M15 12h.1M9 16h.1M12 16h.1M15 16h.1"),
+];
+const WIFI_ICON: &str = "M2 9a15 15 0 0 1 20 0M6 13.5a9 9 0 0 1 12 0M10 18a3 3 0 0 1 4 0";
+const PLANE_ICON: &str = "M10.5 9V4.5a1.5 1.5 0 0 1 3 0V9l8 5v2l-8-2.5V18l2.5 2v1.5L12 20.5 8 21.5V20l2.5-2v-4.5L2.5 16v-2z";
+const TOGGLES: [(&str, &str); 6] = [
+    ("Wi-Fi", WIFI_ICON),
+    ("Dados móveis", "M8 20V5M4.5 8.5L8 5l3.5 3.5M16 4v15M12.5 15.5L16 19l3.5-3.5"),
+    ("Bluetooth", "M6.5 7.5l11 9-5.5 4.5V3l5.5 4.5-11 9"),
+    ("Lanterna", "M8 3h8v4l-2 4v10h-4V11L8 7zM8 7h8"),
+    ("Não incomodar", "M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"),
+    ("Modo de voo", PLANE_ICON),
+];
+/// O modem ainda não faz chamadas nem dados: o botão fica apagado
+const MOBILE: usize = 1;
+
+const NOTES: usize = 5;
+const CALENDAR: usize = 6;
+const CLOCK: usize = 8;
+const TERMINAL: usize = 9;
+const SETTINGS: usize = 10;
+const CALC: usize = 11;
+/// Ecrã do Wi-Fi: usa a janela das apps, mas não está na lista
+const WIFI: usize = APPS.len();
+const WIFI_CHECK: Duration = Duration::from_millis(500);
+
+/// Botões que deixam um aviso na barra de status quando ligados
+const NOTICES: [usize; 3] = [4, 2, 3];
+/// Volume: 16 passos, como é costume
+const VOLUME_STEPS: i32 = 16;
+/// Dentro das apps a barra de gestos esconde-se, para não marcar o ecrã
+const PILL_STAY: Duration = Duration::from_secs(3);
+/// Dedo parado a meio do gesto de início: abre a multitarefa
+const REST: Duration = Duration::from_millis(230);
+/// No início, o dedo anda isto antes de a lista de apps o seguir. Parar aqui
+/// abre a multitarefa; assim nunca aparecem as duas ao mesmo tempo.
+const PULL: f32 = 130.0;
+
+/// Largura da hora e a que sobra para os avisos até ao recorte (x=141)
+const CLOCK_W: f32 = 43.0;
+const NOTICES_W: f32 = 72.0;
+
+/// cubic-bezier(.2, .8, .2, 1) do design
+fn ease(x: f32) -> f32 {
+    let bez = |a: f32, b: f32, t: f32| {
+        3.0 * a * t * (1.0 - t).powi(2) + 3.0 * b * t * t * (1.0 - t) + t.powi(3)
+    };
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..16 {
+        let mid = (lo + hi) / 2.0;
+        if bez(0.2, 0.2, mid) < x { lo = mid } else { hi = mid }
+    }
+    bez(0.8, 1.0, lo)
+}
+
+/// Painel deslizante: pos 0 é fechado, 1 é aberto.
+#[derive(Default)]
+struct Panel {
+    pos: f32,
+    open: bool,
+    /// Sai por cima (gesto de voltar ao início) em vez de por baixo
+    up: bool,
+    anim: Option<(f32, Instant)>,
+}
+
+impl Panel {
+    fn go(&mut self, open: bool) {
+        self.open = open;
+        self.anim = Some((self.pos, Instant::now()));
+    }
+    fn drag(&mut self, pos: f32) {
+        self.anim = None;
+        self.pos = pos.clamp(0.0, 1.0);
+    }
+    /// Linha da camada que aparece na linha `y` do ecrã, se o painel a cobre.
+    fn row(&self, y: usize, rows: usize) -> Option<usize> {
+        if self.pos <= 0.0 {
+            return None;
+        }
+        let off = ((1.0 - self.pos) * rows as f32) as usize;
+        if self.up { Some(y + off).filter(|&r| r < rows) } else { y.checked_sub(off) }
+    }
+    /// Avança a animação; devolve se algo mudou.
+    fn tick(&mut self) -> bool {
+        let Some((from, start)) = self.anim else { return false };
+        let t = start.elapsed().as_secs_f32() / ANIM;
+        let to = if self.open { 1.0 } else { 0.0 };
+        if t >= 1.0 {
+            self.pos = to;
+            self.anim = None;
+        } else {
+            self.pos = from + (to - from) * ease(t);
+        }
+        true
+    }
+}
+
+/// Ecrã da lua: ao arrancar cresce, ao desligar ou reiniciar mingua.
+struct Splash {
+    /// Tempo da animação: só avança entre quadros, e nunca aos saltos
+    t: f32,
+    last: Instant,
+    /// Ao terminar: None abre o sistema, Some é o comando de reboot
+    end: Option<libc::c_int>,
+}
+
+impl Splash {
+    /// Altura da faixa desenhada, ao centro
+    const H: f32 = 260.0;
+    fn new(end: Option<libc::c_int>) -> Self {
+        Self { t: 0.0, last: Instant::now(), end }
+    }
+    fn step(&mut self) {
+        // Num sistema lento a animação demora mais, mas vê-se inteira
+        self.t += self.last.elapsed().as_secs_f32().min(0.15);
+        self.last = Instant::now();
+    }
+    fn length(&self) -> f32 {
+        if self.end.is_some() { 2.4 } else { 2.3 }
+    }
+    /// Opacidade sobre o resto da interface
+    fn alpha(&self) -> f32 {
+        if self.end.is_some() { self.t / 0.55 } else { (self.length() - self.t) / 0.4 }.clamp(0.0, 1.0)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Hit {
+    Nothing,
+    StatusBar,
+    Slot(usize),
+    Choice(usize),
+    /// Título da lista: arrastar para baixo fecha
+    DrawerBar,
+    DrawerApp(usize),
+    /// Barra de gestos, no fundo de todas as telas
+    Pill,
+    QsBar,
+    Toggle(usize),
+    Wifi(wifi::Key),
+    Term(terminal::Zone),
+    App(Act),
+    /// Tecla do PIN no ecrã de bloqueio
+    Pad(char),
+    Recent(recents::Zone),
+    Slider,
+    Scrim,
+    /// Ecrã de bloqueio: deslizar para cima desbloqueia
+    Lock,
+    PowerOff,
+    Restart,
+    MenuScrim,
+}
+
+struct Press {
+    hit: Hit,
+    start: (f32, f32),
+    at: (f32, f32),
+    since: Instant,
+    /// Onde o dedo parou, e desde quando
+    rest: ((f32, f32), Instant, Duration),
+    /// Hora do toque segundo o kernel
+    time: Duration,
+    /// O toque longo já agiu; soltar não faz mais nada
+    long: bool,
+}
+
+struct Clock {
+    time: String,
+    date: String,
+    /// Tempo até o próximo minuto
+    next: Duration,
+}
+
+fn clock() -> Clock {
+    const DAYS: [&str; 7] = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+    const MONTHS: [&str; 12] = [
+        "janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro",
+        "outubro", "novembro", "dezembro",
+    ];
+    let tm = unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut tm);
+        tm
+    };
+    Clock {
+        time: format!("{:02}:{:02}", tm.tm_hour, tm.tm_min),
+        date: format!("{}, {} de {}", DAYS[tm.tm_wday as usize], tm.tm_mday, MONTHS[tm.tm_mon as usize]),
+        next: Duration::from_secs(60u64.saturating_sub(tm.tm_sec as u64).max(1)),
+    }
+}
+
+/// Corta um texto comprido, com reticências.
+fn short(t: &str, max: usize) -> String {
+    if t.chars().count() > max { t.chars().take(max - 1).chain(['…']).collect() } else { t.into() }
+}
+
+/// Põe `src` (com transparência) por cima de `dst`; `alpha` vai de 0 a 256.
+fn over(dst: &mut [u8], src: &[u8], alpha: u32) {
+    if alpha == 0 {
+        return;
+    }
+    for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+        if s[3] == 0 {
+            continue;
+        }
+        let inv = 255 - s[3] as u32 * alpha / 256;
+        for k in 0..3 {
+            d[k] = (s[k] as u32 * alpha / 256 + d[k] as u32 * inv / 255).min(255) as u8;
+        }
+    }
+}
+
+fn inside(p: (f32, f32), x: f32, y: f32, w: f32, h: f32) -> bool {
+    p.0 >= x && p.0 < x + w && p.1 >= y && p.1 < y + h
+}
+
+/// Célula de uma grade com margem lateral `m` e espaço `gap`: (x, y, largura)
+fn cell(i: usize, cols: usize, m: f32, y: f32, h: f32, gap: f32) -> (f32, f32, f32) {
+    let w = (390.0 - 2.0 * m - gap * (cols - 1) as f32) / cols as f32;
+    (m + (i % cols) as f32 * (w + gap), y + (i / cols) as f32 * (h + gap), w)
+}
+
+/// Ícones em movimento: cada um segue o seu estado com uma mola.
+struct Look {
+    /// Wi-Fi na barra, e quantos arcos tem cheios
+    there: Spring,
+    level: Spring,
+    bars: i32,
+    charge: Spring,
+    /// Botões das definições rápidas: ligado, e o salto do ícone ao tocar
+    on: [Spring; 6],
+    pop: [Spring; 6],
+    moving: bool,
+    born: Instant,
+    last: Instant,
+}
+
+impl Look {
+    fn new() -> Self {
+        Self {
+            there: Spring::new(300.0, 0.4),
+            level: Spring::new(170.0, 0.0),
+            bars: 0,
+            charge: Spring::new(260.0, 0.35),
+            on: std::array::from_fn(|_| Spring::new(300.0, 0.25)),
+            pop: std::array::from_fn(|_| Spring::new(420.0, 0.62).at(1.0)),
+            moving: false,
+            born: Instant::now(),
+            last: Instant::now(),
+        }
+    }
+}
+
+struct Ui {
+    w: usize,
+    hpx: usize,
+    s: f32,
+    /// Altura da tela em unidades do design
+    h: f32,
+    fonts: Fonts,
+    slots: [usize; 4],
+    edit: Option<usize>,
+    app: usize,
+    on: [bool; 6],
+    bright: f32,
+    clock: Clock,
+    battery: Option<(u8, bool)>,
+    meter: hw::Meter,
+    wifi: wifi::Page,
+    term: terminal::Terminal,
+    /// Tecla premida que se repete, e quando
+    repeat: Option<(Hit, Instant)>,
+    light: hw::Backlight,
+    drawer: Panel,
+    win: window::Window,
+    qs: Panel,
+    lock: Panel,
+    /// Multitarefa: pos é a opacidade
+    rec: Panel,
+    recents: recents::Recents,
+    rec_l: Option<Pixmap>,
+    island: island::Island,
+    prefs: settings::Settings,
+    prefs_app: settings::App,
+    /// As definições já foram lidas; antes disso não se desbloqueia
+    loaded: bool,
+    clock_app: apps::Clock,
+    clock_drawn: Instant,
+    notes: apps::Notes,
+    calendar: apps::Calendar,
+    calc: apps::Calc,
+    /// O que se pode tocar na app aberta
+    zones: apps::Zones,
+    /// PIN no bloqueio: pos é a opacidade
+    pad: Panel,
+    pad_l: Option<Pixmap>,
+    pad_zones: apps::Zones,
+    pin: pin::Pad,
+    pin_wait: Option<u64>,
+    /// Barra de gestos: pos é a opacidade; e o último toque no ecrã
+    pill: Panel,
+    touched: Instant,
+    /// Estava à vista ao pousar o dedo? Se não, um toque só a mostra
+    pill_seen: bool,
+    look: Look,
+    volume: i32,
+    /// Botão de volume premido: subir ou descer, e quando repete
+    volume_key: Option<(bool, Instant)>,
+    /// Menu do botão de ligar: pos é a opacidade
+    menu: Panel,
+    /// Botão do menu já tocado uma vez, à espera de confirmação
+    armed: Option<usize>,
+    /// Botão de ligar premido, ainda sem efeito
+    power: Option<(Instant, Duration)>,
+    /// Ecrã apagado pelo botão de ligar
+    off: bool,
+    /// A dica some depois do primeiro toque longo
+    hint: bool,
+    press: Option<Press>,
+    // Camadas prontas; None pede novo desenho
+    home_l: Option<Pixmap>,
+    drawer_l: Option<Pixmap>,
+    win_l: Option<Pixmap>,
+    qs_l: Option<Pixmap>,
+    lock_l: Option<Pixmap>,
+    /// Estado, avisos da esquerda e barra de gestos
+    bars: Option<[Pixmap; 3]>,
+    menu_l: Option<Pixmap>,
+    splash: Option<Splash>,
+    splash_l: Option<Pixmap>,
+}
+
+impl Ui {
+    fn new(w: usize, hpx: usize) -> Self {
+        let s = w as f32 / 390.0;
+        Self {
+            w, hpx, s,
+            h: hpx as f32 / s,
+            fonts: Fonts::load(),
+            slots: settings::Settings::default().slots,
+            edit: None,
+            app: 0,
+            // O primeiro (Wi-Fi) vem do serviço
+            on: [false, false, false, false, false, false],
+            bright: 0.7,
+            clock: clock(),
+            battery: None,
+            meter: hw::Meter::default(),
+            wifi: wifi::Page::default(),
+            term: terminal::Terminal::new(w, s, hpx as f32 / s),
+            repeat: None,
+            light: hw::Backlight::find(),
+            drawer: Panel::default(),
+            win: window::Window::new(hpx as f32 / s),
+            qs: Panel::default(),
+            lock: Panel { pos: 1.0, open: true, up: true, anim: None },
+            rec: Panel::default(),
+            recents: recents::Recents::default(),
+            rec_l: None,
+            island: island::Island::default(),
+            prefs: settings::Settings::default(),
+            prefs_app: settings::App::default(),
+            loaded: false,
+            clock_app: apps::Clock::default(),
+            clock_drawn: Instant::now(),
+            notes: apps::Notes::default(),
+            calendar: apps::Calendar::default(),
+            calc: apps::Calc::default(),
+            zones: Vec::new(),
+            pad: Panel::default(),
+            pad_l: None,
+            pad_zones: Vec::new(),
+            pin: pin::Pad::default(),
+            pin_wait: None,
+            pill: Panel { pos: 1.0, open: true, up: false, anim: None },
+            touched: Instant::now(),
+            pill_seen: true,
+            look: Look::new(),
+            volume: VOLUME_STEPS / 2,
+            volume_key: None,
+            menu: Panel::default(),
+            armed: None,
+            power: None,
+            off: false,
+            hint: true,
+            press: None,
+            home_l: None,
+            drawer_l: None,
+            win_l: None,
+            qs_l: None,
+            lock_l: None,
+            bars: None,
+            menu_l: None,
+            splash: None,
+            splash_l: None,
+        }
+    }
+
+    // --- Posições -------------------------------------------------------
+
+    fn dock_y(&self) -> f32 {
+        self.h - 40.0 - 96.0
+    }
+    fn slot(&self, i: usize) -> (f32, f32, f32) {
+        cell(i, 4, 16.0, self.dock_y(), 96.0, 8.0)
+    }
+    fn choices_y(&self) -> f32 {
+        self.dock_y() - 12.0 - CHOICES_H
+    }
+    fn choice(&self, i: usize) -> (f32, f32, f32) {
+        cell(i, 3, 25.0, self.choices_y() + 9.0, 48.0, 4.0)
+    }
+    fn menu_tile(&self, i: usize) -> (f32, f32, f32) {
+        cell(i, 2, 55.0, self.h / 2.0 - 64.0, 128.0, 12.0)
+    }
+    fn drawer_app(i: usize) -> (f32, f32, f32) {
+        cell(i, 3, 16.0, 117.0, 96.0, 8.0)
+    }
+    fn toggle(i: usize) -> (f32, f32, f32) {
+        cell(i, 2, 16.0, 60.0, 72.0, 8.0)
+    }
+
+    // --- Desenho das camadas --------------------------------------------
+
+    /// Leva cada ícone ao estado actual; devolve se algum se mexeu.
+    fn animate_icons(&mut self) -> bool {
+        let st = &self.wifi.status;
+        let look = &mut self.look;
+        let plane = self.on[5];
+        let joining = st.joining() && !plane;
+        look.there.to = ((st.connected().is_some() || joining) && !plane) as u8 as f32;
+        if let Some(b) = st.bars(look.bars) {
+            look.bars = b;
+            look.level.to = b as f32;
+        } else if joining {
+            // A ligar: os arcos enchem em roda
+            look.bars = 0;
+            look.level.to = (look.born.elapsed().as_secs_f32() * 3.0 % 4.0).floor();
+        }
+        look.charge.to = self.battery.is_some_and(|b| b.1) as u8 as f32;
+        for (i, t) in look.on.iter_mut().enumerate() {
+            t.to = if i == 0 { st.on } else { self.on[i] } as u8 as f32;
+        }
+        let dt = std::mem::replace(&mut look.last, Instant::now()).elapsed().as_secs_f32().min(0.05);
+        let (mut bar, mut tiles) = (joining, false);
+        for s in [&mut look.there, &mut look.level, &mut look.charge] {
+            bar |= !s.still();
+            s.step(dt);
+        }
+        for s in look.on.iter_mut().chain(&mut look.pop) {
+            tiles |= !s.still();
+            s.step(dt);
+        }
+        look.moving = bar || tiles;
+        if bar || tiles {
+            (self.bars, self.qs_l) = (None, None);
+        }
+        look.moving
+    }
+
+    fn status(&self, c: &mut Canvas) {
+        // O recorte da câmera do Mi 8 Lite tem 300x88 px ao centro: nestas
+        // unidades vai de x=141 a x=249 e até y=32. Sobram 117 de cada lado.
+        c.text(&self.clock.time, 24.0, 22.0, 0.0, 13.0, SemiBold, 0.0, FG);
+        // Da direita para a esquerda; o que está desligado não ocupa lugar
+        let mut x = 366.0;
+        if let Some((level, _)) = self.battery {
+            // Contorno fino, nível em tom escuro e o número claro por cima.
+            // Ao carregar alarga, fica verde e ganha um raio.
+            let k = self.look.charge.x.max(0.0);
+            let w = 26.0 + 8.0 * k;
+            let left = x - 2.5 - w;
+            let (line, fill) = if level <= 15 { (0xf0876a, 0x8a3a26) } else { (0x8f8c82, 0x57554e) };
+            let (line, fill) = (mix(line, 0x7fc08a, k), mix(fill, 0x2f6b41, k));
+            c.rect(x - 1.5, 19.5, 1.5, 5.0, 0.7, line);
+            c.outline(left, 14.5, w, 15.0, 5.0, 1.1, line);
+            let inner = w - 4.0;
+            c.rect_clip(left + 2.0, 16.5, inner, 11.0, 3.2, inner * level as f32 / 100.0, fill);
+            c.text(&level.to_string(), left + w / 2.0 - 4.0 * k, 22.0, 0.5, 9.5, Bold, 0.0, FG);
+            if k > 0.1 {
+                let h = 9.0 * k;
+                c.bolt(left + w - 8.2 - 0.35 * h, 22.0 - h / 2.0, h, FG);
+            }
+            x = left - 7.0;
+        }
+        // Só o que existe mesmo: a rede móvel entra quando o modem a der
+        let look = &self.look;
+        let grown = |s: &Spring| s.x.clamp(0.0, 1.3);
+        let (plane, wifi) = (16.0 * grown(&look.on[5]), 17.0 * grown(&look.there));
+        if plane > 1.0 {
+            c.icon(PLANE_ICON, x - 8.0 - plane / 2.0, 22.0 - plane / 2.0, plane, FG);
+        }
+        if wifi > 1.0 {
+            wifi::draw_icon(c, x - 8.5 - wifi / 2.0, 21.5 - wifi / 2.0, wifi, look.level.x, FG, 0x45464e);
+        }
+    }
+
+    /// O que está ligado e convém lembrar, à esquerda do recorte da câmera.
+    fn notices(&self, c: &mut Canvas) {
+        let mut x = 0.0;
+        for i in NOTICES {
+            let k = self.look.on[i].x.clamp(0.0, 1.3);
+            if k > 0.05 {
+                c.icon(TOGGLES[i].1, x + 7.0 - 7.0 * k, 22.0 - 7.0 * k, 14.0 * k, FG);
+                x += 18.0 * k.min(1.0);
+            }
+        }
+    }
+
+    fn app_tile(c: &mut Canvas, app: usize, (x, y, w): (f32, f32, f32)) {
+        c.rect(x, y, w, 96.0, theme::radius(), SURFACE);
+        c.icon(APPS[app].1, x + w / 2.0 - 14.0, y + 22.0, 28.0, theme::icon());
+        c.text(APPS[app].0, x + w / 2.0, y + 66.0, 0.5, 13.0, Regular, 0.0, FG);
+    }
+
+    /// Barra de status e barra de gestos. Ficam fixas, por cima dos painéis
+    /// que deslizam: fundo transparente.
+    fn draw_bars(&self) -> [Pixmap; 3] {
+        let rows = |h: f32| (h * self.s).round() as usize;
+        let mut top = Canvas::new(self.w, rows(BAR_H), self.s, &self.fonts);
+        self.status(&mut top);
+        let mut left = Canvas::new((NOTICES_W * self.s) as usize, rows(BAR_H), self.s, &self.fonts);
+        self.notices(&mut left);
+        let mut bottom = Canvas::new(self.w, rows(PILL_H), self.s, &self.fonts);
+        bottom.rect(135.0, PILL_H - 13.0, 120.0, 4.0, 2.0, FG);
+        [top.pm, left.pm, bottom.pm]
+    }
+
+    fn draw_home(&self) -> Pixmap {
+        let mut c = Canvas::new(self.w, self.hpx, self.s, &self.fonts);
+        c.fill(BG);
+        c.text(&self.clock.time, 24.0, 180.0, 0.0, 104.0, Light, -4.0, theme::clock());
+        c.text(&self.clock.date, 24.0, 254.0, 0.0, 17.0, Regular, 0.0, MUTED);
+        c.rect(24.0, 312.0, 342.0, 1.0, 0.0, LINE);
+        c.rect(24.0, 383.0, 342.0, 1.0, 0.0, LINE);
+        match self.calendar.next() {
+            Some((name, when)) => {
+                c.text(&short(&name, 24), 24.0, 348.0, 0.0, 17.0, Regular, 0.0, FG);
+                c.text(&when, 366.0, 348.0, 1.0, 15.0, Regular, 0.0, MUTED);
+            }
+            None => c.text("Sem eventos marcados", 24.0, 348.0, 0.0, 17.0, Regular, 0.0, MUTED),
+        }
+
+        let hint = if self.edit.is_some() {
+            Some(("Escolhe a app para este lugar", self.choices_y()))
+        } else {
+            self.hint.then_some(("Mantém premido um ícone para o mudar", self.dock_y()))
+        };
+        if let Some((text, y)) = hint {
+            c.text(text, 195.0, y - 20.0, 0.5, 13.0, Regular, 0.0, MUTED);
+        }
+        if let Some(e) = self.edit {
+            c.outline(16.0, self.choices_y(), 358.0, CHOICES_H, 24.0, 1.0, LINE);
+            for (i, app) in APPS.iter().enumerate() {
+                let (x, y, w) = self.choice(i);
+                let cur = self.slots[e] == i;
+                c.rect(x, y, w, 48.0, 16.0, if cur { FG } else { SURFACE });
+                c.text(app.0, x + w / 2.0, y + 24.0, 0.5, 13.0, Regular, 0.0, if cur { BG } else { FG });
+            }
+        }
+        for (i, &app) in self.slots.iter().enumerate() {
+            let r = self.slot(i);
+            Self::app_tile(&mut c, app, r);
+            if self.edit == Some(i) {
+                c.outline(r.0, r.1, r.2, 96.0, theme::radius(), 2.0, FG);
+            }
+        }
+        c.pm
+    }
+
+    fn draw_drawer(&self) -> Pixmap {
+        let mut c = Canvas::new(self.w, self.hpx, self.s, &self.fonts);
+        c.fill(SHEET);
+        c.text("Todas as apps", 24.0, 78.5, 0.0, 24.0, Bold, 0.0, FG);
+        for i in 0..APPS.len() {
+            Self::app_tile(&mut c, i, Self::drawer_app(i));
+        }
+        c.pm
+    }
+
+    fn draw_win(&mut self) -> Pixmap {
+        if self.app == WIFI {
+            return self.wifi.draw(self.w, self.hpx, self.s, &self.fonts);
+        }
+        if self.app == TERMINAL {
+            let mut pm = Pixmap::new(self.w as u32, self.hpx as u32).expect("tamanho inválido");
+            self.term.render(&mut pm, true, &self.fonts);
+            return pm;
+        }
+        let mut c = Canvas::new(self.w, self.hpx, self.s, &self.fonts);
+        c.fill(SHEET);
+        self.zones.clear();
+        let mut v = apps::View { c: &mut c, zones: &mut self.zones, h: self.h };
+        match self.app {
+            CLOCK => self.clock_app.draw(&mut v, &self.clock.date),
+            NOTES => self.notes.draw(&mut v),
+            CALENDAR => self.calendar.draw(&mut v),
+            CALC => self.calc.draw(&mut v),
+            SETTINGS => self.prefs_app.draw(&mut v, &self.prefs),
+            app => {
+                apps::title(&mut v, APPS[app].0);
+                let why = match app {
+                    0 | 1 => "Precisa da rede móvel, que ainda não funciona",
+                    2 | 4 => "Precisa da câmara, que ainda não funciona",
+                    3 => "Precisa do som, que ainda não funciona",
+                    _ => "Ainda não está feito",
+                };
+                v.c.text("Ainda não disponível", 195.0, self.h / 2.0 - 12.0, 0.5, 17.0, SemiBold, 0.0, FG);
+                v.c.text(why, 195.0, self.h / 2.0 + 14.0, 0.5, 14.0, Regular, 0.0, MUTED);
+            }
+        }
+        let keyboard = match self.app {
+            NOTES => self.notes.keyboard(),
+            CALENDAR => self.calendar.keyboard(),
+            _ => None,
+        };
+        if let Some(k) = keyboard {
+            k.paint(&mut c.pm, self.s, &self.fonts);
+        }
+        self.clock_drawn = Instant::now();
+        c.pm
+    }
+
+    /// Ecrã do PIN, por cima do bloqueio.
+    fn draw_pad(&mut self) -> Pixmap {
+        let mut c = Canvas::new(self.w, self.hpx, self.s, &self.fonts);
+        c.fill(BG);
+        self.pad_zones.clear();
+        let y = self.h / 2.0 - 170.0;
+        c.text("Escreve o PIN", 195.0, y - 56.0, 0.5, 20.0, SemiBold, 0.0, FG);
+        let mut v = apps::View { c: &mut c, zones: &mut self.pad_zones, h: self.h };
+        self.pin.draw(&mut v, y);
+        c.pm
+    }
+
+    fn draw_qs(&self) -> Pixmap {
+        let h = (QS_H * self.s).round() as usize;
+        let mut c = Canvas::new(self.w, h, self.s, &self.fonts);
+        // Começa acima da camada: só os cantos de baixo ficam arredondados
+        c.rect(0.0, -40.0, 390.0, QS_H + 40.0, 32.0, SURFACE);
+        for (i, (name, icon)) in TOGGLES.iter().enumerate() {
+            let (x, y, w) = Self::toggle(i);
+            let on = if i == 0 { self.wifi.status.on } else { self.on[i] };
+            let k = self.look.on[i].x;
+            let (bg, fg, sub) = match i {
+                MOBILE => (0x1b1c21, 0x5c5b57, 0x5c5b57),
+                _ => (mix(0x24252c, FG, k), mix(FG, BG, k), mix(MUTED, 0x4a4840, k)),
+            };
+            c.rect(x, y, w, 72.0, 24.0, bg);
+            let size = 22.0 * self.look.pop[i].x.clamp(0.4, 1.6);
+            let (ix, iy) = (x + 29.0 - size / 2.0, y + 36.0 - size / 2.0);
+            if i == 0 && self.wifi.status.connected().is_some() {
+                wifi::draw_icon(&mut c, ix, iy, size, self.look.level.x, fg, mix(fg, bg, 0.72));
+            } else {
+                c.icon(icon, ix, iy, size, fg);
+            }
+            c.text(name, x + 52.0, y + 28.0, 0.0, 14.0, SemiBold, 0.0, fg);
+            // O Wi-Fi abre a lista de redes; por baixo, a rede em uso
+            let state = match (i, on) {
+                (MOBILE, _) => "Sem suporte",
+                (0, true) => self.wifi.status.connected().unwrap_or("Escolher rede"),
+                (_, true) => "Ligado",
+                _ => "Desligado",
+            };
+            c.text(&short(state, 16), x + 52.0, y + 47.0, 0.0, 12.0, Regular, 0.0, sub);
+        }
+        c.text("Brilho", 24.0, 329.0, 0.0, 14.0, Regular, 0.0, FG);
+        let x = 34.0 + 322.0 * self.bright;
+        c.rect(24.0, 363.0, 342.0, 6.0, 3.0, 0x3a3b44);
+        c.rect(24.0, 363.0, x - 24.0, 6.0, 3.0, FG);
+        c.rect(x - 10.0, 356.0, 20.0, 20.0, 10.0, FG);
+        c.rect(173.0, 493.5, 44.0, 5.0, 2.5, GRIP);
+        c.pm
+    }
+
+    fn draw_splash(&self, sp: &Splash) -> Pixmap {
+        let mut c = Canvas::new(self.w, (Splash::H * self.s) as usize, self.s, &self.fonts);
+        // Sempre escuro, também no modo claro
+        const BG: u32 = crate::BG | theme::FIXED;
+        const FG: u32 = crate::FG | theme::FIXED;
+        c.fill(BG);
+        let t = sp.t;
+        // Suave no início e no fim
+        let smooth = |x: f32| {
+            let x = x.clamp(0.0, 1.0);
+            x * x * (3.0 - 2.0 * x)
+        };
+        let (lit, text, show) = match sp.end {
+            None => (0.08 + 0.92 * smooth(t / 1.5), "LunarOS", smooth((t - 0.5) / 0.7)),
+            Some(cmd) => {
+                let text =
+                    if cmd == libc::LINUX_REBOOT_CMD_RESTART { "A reiniciar" } else { "A desligar" };
+                // Primeiro escurece tudo; a lua só aparece já no preto
+                (1.0 - smooth((t - 1.1) / 1.1), text, smooth((t - 0.5) / 0.35))
+            }
+        };
+        let seen = if sp.end.is_some() { show } else { 1.0 };
+        c.moon(195.0, 80.0, 60.0, lit, mix(BG, 0x17181e | theme::FIXED, seen), mix(BG, FG, seen));
+        c.text(text, 195.0, 200.0, 0.5, 22.0, SemiBold, 0.0, mix(BG, FG, show));
+        c.pm
+    }
+
+    fn draw_menu(&self) -> Pixmap {
+        const ITEMS: [(&str, &str); 2] = [
+            ("Desligar", "M12 3v9M6.5 6.5a8 8 0 1 0 11 0"),
+            ("Reiniciar", "M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5"),
+        ];
+        let mut c = Canvas::new(self.w, self.hpx, self.s, &self.fonts);
+        for (i, (name, icon)) in ITEMS.iter().enumerate() {
+            let (x, y, w) = self.menu_tile(i);
+            let armed = self.armed == Some(i);
+            let (bg, fg) = if armed { (FG, BG) } else { (0x24252c, FG) };
+            c.rect(x, y, w, 128.0, 28.0, bg);
+            c.icon(icon, x + w / 2.0 - 16.0, y + if armed { 24.0 } else { 30.0 }, 32.0, fg);
+            c.text(name, x + w / 2.0, y + if armed { 80.0 } else { 92.0 }, 0.5, 15.0, SemiBold, 0.0, fg);
+            if armed {
+                c.text("Toca outra vez", x + w / 2.0, y + 101.0, 0.5, 12.0, Regular, 0.0, 0x4a4840);
+            }
+        }
+        c.pm
+    }
+
+    fn draw_lock(&self) -> Pixmap {
+        let mut c = Canvas::new(self.w, self.hpx, self.s, &self.fonts);
+        c.fill(BG);
+        // Meio espaçamento à direita compensa o -4 da última letra
+        c.text(&self.clock.time, 193.0, 230.0, 0.5, 104.0, Light, -4.0, theme::clock());
+        c.text(&self.clock.date, 195.0, 304.0, 0.5, 17.0, Regular, 0.0, MUTED);
+        c.text("Desliza para cima para desbloquear", 195.0, self.h - 44.0, 0.5, 13.0, Regular, 0.0, MUTED);
+        c.pm
+    }
+
+    // --- Composição -----------------------------------------------------
+
+    /// Desenha as camadas visíveis que ainda faltam.
+    fn prepare(&mut self) {
+        if self.off {
+            return;
+        }
+        self.island.render(self.w, self.s, &self.fonts);
+        self.splash_l = self.splash.as_ref().map(|sp| self.draw_splash(sp));
+        if self.menu.pos > 0.0 && self.menu_l.is_none() {
+            self.menu_l = Some(self.draw_menu());
+        }
+        if self.bars.is_none() {
+            self.bars = Some(self.draw_bars());
+        }
+        if self.lock.pos > 0.0 && self.lock_l.is_none() {
+            self.lock_l = Some(self.draw_lock());
+        }
+        if self.pad.pos > 0.0 && self.pad_l.is_none() {
+            self.pad_l = Some(self.draw_pad());
+        }
+        if self.lock.pos >= 1.0 {
+            return;
+        }
+        if self.home_l.is_none() {
+            self.home_l = Some(self.draw_home());
+        }
+        if self.drawer.pos > 0.0 && self.drawer_l.is_none() {
+            self.drawer_l = Some(self.draw_drawer());
+        }
+        if self.rec.pos > 0.0 {
+            self.recents.render(&mut self.rec_l, self.w, self.hpx, self.s, &self.fonts);
+        }
+        if self.win.pos > 0.0 {
+            match &mut self.win_l {
+                None => self.win_l = Some(self.draw_win()),
+                // O terminal só refaz as linhas que mudaram
+                Some(l) if self.app == TERMINAL => self.term.render(l, false, &self.fonts),
+                Some(_) => {}
+            }
+        }
+        if self.qs.pos > 0.0 && self.qs_l.is_none() {
+            self.qs_l = Some(self.draw_qs());
+        }
+    }
+
+    /// Com o ecrã parado, adianta uma camada para o próximo gesto não
+    /// esperar por ela. Devolve se fez algo.
+    fn prepare_ahead(&mut self) -> bool {
+        if self.off {
+            return false;
+        }
+        if self.home_l.is_none() {
+            self.home_l = Some(self.draw_home());
+        } else if self.drawer_l.is_none() {
+            self.drawer_l = Some(self.draw_drawer());
+        } else if self.qs_l.is_none() {
+            self.qs_l = Some(self.draw_qs());
+        } else if self.lock_l.is_none() {
+            self.lock_l = Some(self.draw_lock());
+        } else if self.menu_l.is_none() {
+            self.menu_l = Some(self.draw_menu());
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Escreve uma linha do ecrã: painéis e, por cima, as barras fixas.
+    fn paint_row(&self, y: usize, dst: &mut [u8]) {
+        if self.off {
+            return dst.fill(0);
+        }
+        let cover = self.splash.as_ref().map_or(0.0, Splash::alpha);
+        if cover < 1.0 {
+            self.paint_system(y, dst);
+        }
+        if let Some(l) = self.splash_l.as_ref().filter(|_| cover > 0.0) {
+            let top = (self.hpx - l.height() as usize) / 2;
+            let k = (cover * 256.0) as u32;
+            let bg = BG.to_le_bytes();
+            let src = y
+                .checked_sub(top)
+                .filter(|&r| r < l.height() as usize)
+                .map(|r| &l.data()[r * dst.len()..(r + 1) * dst.len()]);
+            if cover >= 1.0 {
+                match src {
+                    Some(s) => dst.copy_from_slice(s),
+                    None => dst.chunks_exact_mut(4).for_each(|d| d.copy_from_slice(&bg)),
+                }
+                return;
+            }
+            for (i, d) in dst.iter_mut().enumerate() {
+                let v = src.map_or(bg[i % 4], |s| s[i]) as u32;
+                *d = ((v * k + *d as u32 * (256 - k)) >> 8) as u8;
+            }
+        }
+    }
+
+    /// Tudo menos o ecrã da lua.
+    fn paint_system(&self, y: usize, dst: &mut [u8]) {
+        self.paint_panels(y, dst);
+        let [top, left, _] = self.bars.as_ref().expect("camada por preparar");
+        if y < top.height() as usize {
+            // A hora pequena só aparece fora do início e do bloqueio, que já
+            // têm o relógio grande; acompanha o movimento do painel
+            let show = self.drawer.pos.max(self.win.pos).max(self.rec.pos) * (1.0 - self.lock.pos);
+            let half = dst.len() / 8 * 4;
+            let src = &top.data()[y * dst.len()..(y + 1) * dst.len()];
+            over(&mut dst[..half], &src[..half], (show.max(self.qs.pos) * 256.0) as u32);
+            over(&mut dst[half..], &src[half..], 256);
+            // Os avisos encostam à margem quando a hora não está lá
+            let show = show.max(self.qs.pos).clamp(0.0, 1.0);
+            let x = ((24.0 + CLOCK_W * show) * self.s) as usize * 4;
+            let n = left.width() as usize * 4;
+            over(&mut dst[x..x + n], &left.data()[y * n..(y + 1) * n], ((1.0 - self.lock.pos).clamp(0.0, 1.0) * 256.0) as u32);
+        }
+        if let Some(l) = self.island.layer.as_ref().filter(|l| y < l.height() as usize) {
+            over(dst, &l.data()[y * dst.len()..(y + 1) * dst.len()], 256);
+        }
+        if self.menu.pos > 0.0 {
+            let keep = 256 - (self.menu.pos * 0.75 * 256.0) as u16;
+            for d in dst.iter_mut() {
+                *d = ((*d as u16 * keep) >> 8) as u8;
+            }
+            // Só as linhas dos botões têm conteúdo
+            let half = (66.0 * self.s) as usize;
+            if y.abs_diff(self.hpx / 2) < half {
+                let src = self.menu_l.as_ref().expect("camada por preparar").data();
+                over(dst, &src[y * dst.len()..(y + 1) * dst.len()], (self.menu.pos * 256.0) as u32);
+            }
+        }
+    }
+
+    fn paint_win(&self, y: usize, dst: &mut [u8]) {
+        if self.win.pos > 0.0 {
+            self.win.paint(y, dst, self.win_l.as_ref().expect("camada por preparar"), self.s);
+        }
+    }
+
+    fn pill_row(&self, y: usize, dst: &mut [u8]) {
+        let [_, _, pill] = self.bars.as_ref().expect("camada por preparar");
+        if let Some(r) = (y + pill.height() as usize).checked_sub(self.hpx) {
+            over(dst, &pill.data()[r * dst.len()..(r + 1) * dst.len()], (self.pill.pos * 256.0) as u32);
+        }
+    }
+
+    /// Só lê a camada que está à vista.
+    fn paint_panels(&self, y: usize, dst: &mut [u8]) {
+        let row = self.w * 4;
+        fn at(l: &Option<Pixmap>, r: usize, row: usize) -> &[u8] {
+            &l.as_ref().expect("camada por preparar").data()[r * row..(r + 1) * row]
+        }
+        if let Some(r) = self.lock.row(y, self.hpx) {
+            dst.copy_from_slice(at(&self.lock_l, r, row));
+            if self.pad.pos > 0.0 {
+                let k = (self.pad.pos * 256.0) as u32;
+                for (d, s) in dst.iter_mut().zip(at(&self.pad_l, r, row)) {
+                    *d = ((*s as u32 * k + *d as u32 * (256 - k)) >> 8) as u8;
+                }
+            }
+            return self.pill_row(y, dst);
+        }
+        let under = |dst: &mut [u8]| {
+            if self.win.covers() {
+                return dst.copy_from_slice(at(&self.win_l, y, row));
+            }
+            if self.rec.pos >= 1.0 {
+                dst.copy_from_slice(at(&self.rec_l, y, row));
+                return self.paint_win(y, dst);
+            }
+            dst.copy_from_slice(match self.drawer.row(y, self.hpx) {
+                Some(r) => at(&self.drawer_l, r, row),
+                None => at(&self.home_l, y, row),
+            });
+            if self.rec.pos > 0.0 {
+                let k = (self.rec.pos * 256.0) as u32;
+                for (d, s) in dst.iter_mut().zip(at(&self.rec_l, y, row)) {
+                    *d = ((*s as u32 * k + *d as u32 * (256 - k)) >> 8) as u8;
+                }
+            }
+            self.paint_win(y, dst);
+        };
+        if self.qs.pos <= 0.0 {
+            under(dst);
+            return self.pill_row(y, dst);
+        }
+        let qh = self.qs_l.as_ref().expect("camada por preparar").height() as usize;
+        let shown = ((self.qs.pos * qh as f32) as usize).min(qh);
+        let radius = (32.0 * self.s).ceil() as usize;
+        if y + radius < shown {
+            return dst.copy_from_slice(at(&self.qs_l, y + qh - shown, row));
+        }
+        // Escurece o que o painel não cobre
+        let keep = 256 - (self.qs.pos * 0.6 * 256.0) as u16;
+        under(dst);
+        self.pill_row(y, dst);
+        for d in dst.iter_mut() {
+            *d = ((*d as u16 * keep) >> 8) as u8;
+        }
+        if y < shown {
+            let src = at(&self.qs_l, y + qh - shown, row);
+            over(dst, src, 256);
+        }
+    }
+
+    // --- Toque ----------------------------------------------------------
+
+    fn hit(&self, p: (f32, f32)) -> Hit {
+        let grid = |n: usize, h: f32, f: &dyn Fn(usize) -> (f32, f32, f32)| {
+            (0..n).find(|&i| {
+                let (x, y, w) = f(i);
+                inside(p, x, y, w, h)
+            })
+        };
+        if self.menu.open {
+            return match grid(2, 128.0, &|i| self.menu_tile(i)) {
+                Some(0) => Hit::PowerOff,
+                Some(_) => Hit::Restart,
+                None => Hit::MenuScrim,
+            };
+        }
+        let zone = |z: &apps::Zones| z.iter().rev().find(|(r, _)| inside(p, r[0], r[1], r[2], r[3])).map(|z| z.1);
+        if self.lock.open {
+            return match zone(&self.pad_zones) {
+                Some(Act::Digit(d)) if self.pad.open => Hit::Pad(d),
+                _ => Hit::Lock,
+            };
+        }
+        if self.qs.open {
+            return match p.1 {
+                y if y >= QS_H => Hit::Scrim,
+                y if y >= QS_H - 48.0 => Hit::QsBar,
+                y if (342.0..390.0).contains(&y) => Hit::Slider,
+                _ => grid(6, 72.0, &Self::toggle).map_or(Hit::Nothing, Hit::Toggle),
+            };
+        }
+        if p.1 < 44.0 {
+            return Hit::StatusBar;
+        }
+        if p.1 >= self.h - 40.0 {
+            return Hit::Pill;
+        }
+        if self.win.open && self.app == TERMINAL {
+            return self.term.hit(p).map_or(Hit::Nothing, Hit::Term);
+        }
+        if self.win.open && self.app != WIFI {
+            return zone(&self.zones).map_or(Hit::Nothing, Hit::App);
+        }
+        if self.win.open {
+            let key = (self.app == WIFI).then(|| self.wifi.hit(p, self.h)).flatten();
+            return key.map_or(Hit::Nothing, Hit::Wifi);
+        }
+        if self.rec.open {
+            return Hit::Recent(self.recents.hit(p, self.h));
+        }
+        if self.drawer.open {
+            if p.1 < 117.0 {
+                return Hit::DrawerBar;
+            }
+            return grid(APPS.len(), 96.0, &Self::drawer_app).map_or(Hit::Nothing, Hit::DrawerApp);
+        }
+        if let Some(i) = grid(4, 96.0, &|i| self.slot(i)) {
+            return Hit::Slot(i);
+        }
+        if self.edit.is_some() {
+            if let Some(i) = grid(APPS.len(), 48.0, &|i| self.choice(i)) {
+                return Hit::Choice(i);
+            }
+        }
+        Hit::Nothing
+    }
+
+    /// Hora ou estado da barra mudou: refaz só as camadas que os mostram.
+    fn forget_layers(&mut self) {
+        (self.home_l, self.lock_l, self.bars) = (None, None, None);
+    }
+
+    /// Mudou o aspecto: refaz tudo.
+    fn forget_all(&mut self) {
+        self.forget_layers();
+        (self.drawer_l, self.win_l, self.qs_l, self.menu_l, self.pad_l, self.rec_l) = (None, None, None, None, None, None);
+        self.recents.forget_shots();
+    }
+
+    /// Lê o que está guardado, assim que a partição de dados abre.
+    fn load(&mut self) {
+        self.loaded = true;
+        self.prefs = settings::Settings::load();
+        self.prefs.apply();
+        self.slots = self.prefs.slots;
+        self.bright = self.prefs.bright;
+        if !self.off {
+            self.light.set(Some(self.bright));
+        }
+        self.calendar.load();
+        self.forget_all();
+    }
+
+    /// Toque dentro de uma app.
+    fn app_act(&mut self, a: Act, time: Duration, at: (f32, f32)) {
+        self.win_l = None;
+        match self.app {
+            CLOCK => self.clock_app.act(a),
+            CALC => self.calc.act(a),
+            NOTES => {
+                let fonts = &self.fonts;
+                self.notes.act(a, time, at, |c| fonts.width(c, 17.0));
+            }
+            CALENDAR => {
+                self.calendar.act(a, time);
+                self.home_l = None;
+            }
+            SETTINGS if a == Act::Wifi => {
+                self.shoot();
+                self.wifi.open();
+                self.launch(WIFI, Self::tile_rect(self.slot(0)));
+            }
+            SETTINGS => {
+                if self.prefs_app.act(a, &mut self.prefs) {
+                    self.prefs.save();
+                    self.prefs.apply();
+                    self.forget_all();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Tecla do PIN no bloqueio.
+    fn unlock_key(&mut self, d: char) {
+        self.pad_l = None;
+        if let (pin::Entry::Done(p), Some(h)) = (self.pin.press(d), &self.prefs.pin) {
+            if self.pin.check(h, &p) {
+                self.pin.clear();
+                self.lock.go(false);
+            }
+        }
+    }
+
+    fn set_edit(&mut self, e: Option<usize>) {
+        if self.edit != e {
+            self.edit = e;
+            self.home_l = None;
+        }
+    }
+
+    /// Desenha a app logo ao pousar o dedo, antes de a animação começar.
+    fn preload(&mut self, app: usize) {
+        if self.win.pos <= 0.0 && (self.app != app || self.win_l.is_none()) {
+            self.app = app;
+            self.win_l = Some(self.draw_win());
+        }
+    }
+
+    /// Guarda a imagem da app aberta, para o cartão da multitarefa.
+    fn shoot(&mut self) {
+        if let Some(l) = self.win_l.as_ref().filter(|_| self.win.open && self.app != WIFI) {
+            self.recents.front(self.app);
+            self.recents.shoot(self.app, l, self.s);
+        }
+    }
+
+    fn open_recents(&mut self) {
+        self.press = None;
+        self.recents.open();
+        self.rec.go(true);
+        if self.win.pos > 0.0 {
+            // A janela em que se estava encolhe até ser o cartão
+            let to = if self.app == WIFI { self.home_rect() } else { self.recents.rect(self.app, self.h) };
+            self.recents.set_ghost(Some(self.app));
+            self.win.close(to);
+        }
+        self.drawer.go(false);
+        self.set_edit(None);
+    }
+
+    /// Para onde encolhe uma app ao ir para o início: o ícone dela, se lá está.
+    fn home_rect(&self) -> window::Rect {
+        match self.slots.iter().position(|&a| a == self.app) {
+            Some(i) => Self::tile_rect(self.slot(i)),
+            None => [150.0, self.h * 0.42, 90.0, 110.0, 0.0],
+        }
+    }
+
+    /// Janela do tamanho de um ícone, ainda invisível.
+    fn tile_rect((x, y, w): (f32, f32, f32)) -> window::Rect {
+        [x, y, w, 96.0, 0.0]
+    }
+
+    /// A app volta ao princípio na próxima vez que abrir.
+    fn reset_app(&mut self, app: usize) {
+        match app {
+            TERMINAL => self.term.close(),
+            NOTES => {
+                self.notes.save();
+                self.notes = apps::Notes::default();
+            }
+            CALC => self.calc = apps::Calc::default(),
+            // O relógio não: fechar a app não pára um temporizador
+            _ => {}
+        }
+        if self.app == app {
+            self.win_l = None;
+        }
+    }
+
+    /// Fecha a app de vez.
+    fn close_app(&mut self, app: usize) {
+        self.reset_app(app);
+        self.recents.remove(app);
+        if self.recents.is_empty() {
+            self.rec.go(false);
+        }
+    }
+
+    /// Dedo parado a meio do gesto de início: quanto falta para a multitarefa.
+    fn rest_left(&self) -> Option<Duration> {
+        let p = self.press.as_ref()?;
+        let up = p.start.1 - p.at.1;
+        let room = if self.win.open { up > 60.0 } else { !self.drawer.open && (35.0..PULL).contains(&up) };
+        let pulled = p.hit == Hit::Pill && room && !self.rec.open;
+        pulled.then(|| REST.saturating_sub(p.rest.1.elapsed()))
+    }
+
+    fn change_volume(&mut self, up: bool) {
+        self.volume = (self.volume + if up { 1 } else { -1 }).clamp(0, VOLUME_STEPS);
+        const SPEAKER: &str = "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z";
+        const LOW: &str = "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.5 4.5 0 0 1 0 6";
+        const HIGH: &str = "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11";
+        let level = self.volume as f32 / VOLUME_STEPS as f32;
+        self.island.show(island::Notice {
+            icon: match self.volume {
+                0 => SPEAKER,
+                v if v * 2 <= VOLUME_STEPS => LOW,
+                _ => HIGH,
+            },
+            name: String::new(),
+            state: format!("{:.0}", level * 100.0),
+            level: Some(level),
+        });
+    }
+
+    fn announce(&mut self, icon: &'static str, name: &str, state: &str) {
+        self.island.show(island::Notice { icon, name: short(name, 18), state: state.into(), level: None });
+    }
+
+    fn set_battery(&mut self, b: Option<(u8, bool)>) {
+        if let (Some((_, was)), Some((level, is))) = (self.battery, b) {
+            if was != is {
+                let icon = "M13 3L5 13.5h6L10 21l8-10.5h-6z";
+                self.announce(icon, if is { "A carregar" } else { "Carregador desligado" }, &format!("{level} %"));
+            }
+        }
+        self.battery = b;
+        self.forget_layers();
+    }
+
+    /// Abre uma app; a janela cresce a partir de `from`.
+    fn launch(&mut self, app: usize, from: window::Rect) {
+        if app != self.app {
+            self.shoot();
+            self.app = app;
+            self.win_l = None;
+        }
+        let fresh = !self.recents.has(app);
+        match app {
+            TERMINAL => self.term.open(),
+            NOTES => self.notes.load(),
+            CALENDAR if fresh => self.calendar.open(),
+            SETTINGS if fresh => self.prefs_app.open(),
+            _ => {}
+        }
+        if app != TERMINAL {
+            self.win_l = None;
+        }
+        self.win.open(from);
+        // À vista ao abrir, para se saber que lá está
+        self.touched = Instant::now();
+    }
+
+    /// Teclas agem ao pousar o dedo, para se escrever depressa. Devolve se
+    /// `hit` era uma.
+    fn type_key(&mut self, hit: Hit, time: Duration) -> bool {
+        let key = match hit {
+            Hit::Wifi(w) if w.instant() => {
+                self.wifi_key(w, time);
+                let wifi::Key::Board(k) = w else { return true };
+                k
+            }
+            Hit::Term(terminal::Zone::Key(k)) => {
+                self.term.key(k, time);
+                k
+            }
+            Hit::App(a @ Act::Key(k)) => {
+                self.app_act(a, time, (0.0, 0.0));
+                k
+            }
+            Hit::App(a @ (Act::Digit(_) | Act::Calc(_))) => {
+                self.app_act(a, time, (0.0, 0.0));
+                return true;
+            }
+            Hit::Pad(d) => {
+                self.unlock_key(d);
+                return true;
+            }
+            _ => return false,
+        };
+        // A primeira repetição demora mais, para um toque ser só um toque
+        let wait = if self.repeat.is_some() { 45 } else { 400 };
+        self.repeat = key.repeats().then(|| (hit, Instant::now() + Duration::from_millis(wait)));
+        true
+    }
+
+    /// Lê os programas do terminal; devolve se há algo novo à vista.
+    fn check_term(&mut self) -> bool {
+        let (changed, ended) = self.term.pump();
+        let visible = self.app == TERMINAL && self.win.pos > 0.0 && !self.off;
+        if ended {
+            self.recents.remove(TERMINAL);
+        }
+        if ended && visible && self.win.open {
+            self.win.close(self.home_rect());
+        }
+        changed && visible
+    }
+
+    fn wifi_key(&mut self, k: wifi::Key, time: Duration) {
+        self.wifi.act(k, time);
+        self.win_l = None;
+        if k == wifi::Key::Switch {
+            self.qs_l = None;
+            self.bars = None;
+        }
+    }
+
+    /// Lê o estado do Wi-Fi; devolve se há algo novo a mostrar.
+    fn check_wifi(&mut self) -> bool {
+        // A meio de um toque a lista não pode mudar debaixo do dedo
+        let before = self.wifi.status.connected().map(String::from);
+        if self.press.is_some() || !self.wifi.refresh(self.wifi_visible()) {
+            return false;
+        }
+        let after = self.wifi.status.connected().map(String::from);
+        match (before, after) {
+            (a, Some(n)) if a.as_ref() != Some(&n) => self.announce(WIFI_ICON, &n, "Ligado"),
+            (Some(_), None) => self.announce(WIFI_ICON, "Wi-Fi", "Desligado"),
+            _ => {}
+        }
+        (self.qs_l, self.bars) = (None, None);
+        if self.app == WIFI {
+            self.win_l = None;
+        }
+        true
+    }
+
+    fn wifi_visible(&self) -> bool {
+        self.app == WIFI && self.win.open && !self.off && !self.lock.open
+    }
+
+    fn slide_brightness(&mut self, x: f32) {
+        self.bright = ((x - 34.0) / 322.0).clamp(0.0, 1.0);
+        self.qs_l = None;
+        self.light.set(Some(self.bright));
+    }
+
+    /// Botão de ligar: um toque apaga e bloqueia, ou acende; segurar abre o menu.
+    fn power_key(&mut self, down: bool, time: Duration) {
+        if down {
+            if self.off {
+                self.off = false;
+                self.light.set(Some(self.bright));
+            } else {
+                self.power = Some((Instant::now(), time));
+            }
+        } else if let Some((_, since)) = self.power.take() {
+            if time.saturating_sub(since) >= POWER_HOLD {
+                self.show_menu();
+            } else if self.menu.open {
+                self.menu.go(false);
+            } else {
+                self.sleep();
+            }
+        }
+    }
+
+    fn show_menu(&mut self) {
+        (self.armed, self.menu_l) = (None, None);
+        self.menu.go(true);
+    }
+
+    /// Desligar e reiniciar pedem dois toques, para não ser sem querer.
+    fn confirm(&mut self, i: usize, cmd: libc::c_int) {
+        if self.armed == Some(i) {
+            return self.leave(cmd);
+        }
+        (self.armed, self.menu_l) = (Some(i), None);
+    }
+
+    fn sleep(&mut self) {
+        self.off = true;
+        self.press = None;
+        self.repeat = None;
+        self.light.set(None);
+        self.set_edit(None);
+        self.volume_key = None;
+        self.qs.go(false);
+        self.qs.drag(0.0);
+        self.rec.go(false);
+        self.rec.drag(0.0);
+        self.notes.save();
+        self.pin.clear();
+        self.pad.go(false);
+        self.pad.drag(0.0);
+        self.lock.go(true);
+        self.lock.drag(1.0);
+    }
+
+    /// Mostra a lua a minguar; `halt` vem no fim.
+    fn leave(&mut self, cmd: libc::c_int) {
+        self.splash = Some(Splash::new(Some(cmd)));
+    }
+
+    fn halt(&mut self, cmd: libc::c_int) {
+        self.notes.save();
+        self.term.close();
+        self.light.set(None);
+        unsafe {
+            libc::sync();
+            // Fecha os dados em ordem; sem eles montados não faz nada
+            let flags = libc::MS_REMOUNT | libc::MS_RDONLY;
+            libc::mount(std::ptr::null(), c"/data".as_ptr(), std::ptr::null(), flags, std::ptr::null());
+            libc::reboot(cmd);
+        }
+        eprintln!("[ui] não consegui desligar: {}", std::io::Error::last_os_error());
+        self.light.set(Some(self.bright));
+        self.menu.go(false);
+    }
+
+    fn event(&mut self, t: Event) {
+        match t {
+            Event::Power(down, time) => {
+                if self.splash.is_none() {
+                    self.power_key(down, time);
+                }
+            }
+            _ if self.off || self.splash.is_some() => {}
+            Event::Volume(up, down) => {
+                self.volume_key = down.then(|| (up, Instant::now() + Duration::from_millis(450)));
+                if down {
+                    self.change_volume(up);
+                }
+            }
+            Event::Down(x, y, time) => {
+                let p = (x * 390.0, y * self.h);
+                let hit = self.hit(p);
+                if hit == Hit::Slider {
+                    self.slide_brightness(p.0);
+                }
+                if hit == Hit::Pill && self.win.open {
+                    self.shoot();
+                    // O gesto leva ao início: a lista não deve aparecer por trás
+                    self.drawer.go(false);
+                    self.drawer.drag(0.0);
+                }
+                match hit {
+                    Hit::Slot(i) if self.edit.is_none() => self.preload(self.slots[i]),
+                    Hit::DrawerApp(i) => self.preload(i),
+                    Hit::Term(terminal::Zone::Text) => self.term.grab(),
+                    Hit::Recent(_) => self.recents.grab(),
+                    Hit::Wifi(_) | Hit::Term(_) | Hit::App(_) | Hit::Pad(_) if self.type_key(hit, time) => {
+                        // Já agiu: soltar o dedo não a repete
+                        self.press = None;
+                        return;
+                    }
+                    _ => {}
+                }
+                // Dentro das apps a barra de gestos só volta tocando no sítio dela
+                self.pill_seen = self.pill.pos > 0.5;
+                if hit == Hit::Pill {
+                    self.touched = Instant::now();
+                }
+                self.press = Some(Press { hit, start: p, at: p, since: Instant::now(), rest: (p, Instant::now(), time), time, long: false });
+            }
+            Event::Move(x, y, time) => {
+                let p = (x * 390.0, y * self.h);
+                let Some(press) = &mut self.press else { return };
+                press.at = p;
+                if (p.0 - press.rest.0.0).abs().max((p.1 - press.rest.0.1).abs()) > 4.0 {
+                    press.rest = (p, Instant::now(), time);
+                }
+                let (hit, dx, dy) = (press.hit, p.0 - press.start.0, p.1 - press.start.1);
+                match hit {
+                    // Com PIN, por trás do bloqueio só aparecem os números
+                    Hit::Lock if self.pad.open || !self.loaded => {}
+                    Hit::Lock if self.prefs.pin.is_some() => self.pad.drag(-dy / 300.0),
+                    Hit::Lock => self.lock.drag(1.0 + dy / self.h),
+                    Hit::StatusBar => self.qs.drag(dy / QS_H),
+                    Hit::QsBar => self.qs.drag(1.0 + dy / QS_H),
+                    Hit::DrawerBar => {
+                        self.drawer.up = false;
+                        self.drawer.drag(1.0 - dy / self.h);
+                    }
+                    Hit::Pill if self.win.open => {
+                        let card = self.recents.rect(usize::MAX, self.h);
+                        self.win.drag(dx, dy, card);
+                    }
+                    Hit::Pill if self.drawer.open => {
+                        self.drawer.up = true;
+                        self.drawer.drag(1.0 + dy / self.h);
+                    }
+                    Hit::Pill if self.rec.open => {}
+                    Hit::Recent(z) => self.recents.drag(z, dx, dy),
+                    // No início, puxar a barra traz a lista de apps
+                    Hit::Pill => {
+                        self.drawer.up = false;
+                        self.drawer.drag((-dy - PULL) / (self.h - PULL));
+                    }
+                    Hit::Slider => self.slide_brightness(p.0),
+                    Hit::Term(_) => {
+                        self.term.drag(dy);
+                    }
+                    _ => {}
+                }
+            }
+            Event::Up(time) => {
+                self.repeat = None;
+                // Se a interface se atrasou, o toque longo ainda não foi tratado
+                if self.long_press_left().is_some() {
+                    let held = self.press.as_ref().map_or(Duration::ZERO, |p| time.saturating_sub(p.time));
+                    if held >= LONG_PRESS {
+                        self.long_press();
+                    }
+                }
+                // O mesmo para o dedo parado a meio do gesto de início
+                if self.rest_left().is_some() && self.press.as_ref().is_some_and(|p| time.saturating_sub(p.rest.2) >= REST) {
+                    self.open_recents();
+                }
+                let Some(p) = self.press.take() else { return };
+                if p.hit == Hit::Pill {
+                    self.touched = Instant::now();
+                }
+                self.release(p);
+            }
+        }
+    }
+
+    fn release(&mut self, p: Press) {
+        let dy = p.at.1 - p.start.1;
+        let tap = dy.abs() < 10.0 && (p.at.0 - p.start.0).abs() < 10.0;
+        match p.hit {
+            Hit::Lock if !self.loaded => {}
+            Hit::Lock if self.prefs.pin.is_some() => {
+                let show = if self.pad.open { dy < 60.0 } else { dy < -60.0 };
+                if show && !self.pad.open {
+                    self.pin.clear();
+                    self.pad_l = None;
+                }
+                self.pad.go(show);
+            }
+            Hit::Lock => self.lock.go(dy > -60.0),
+            Hit::Slider => {
+                self.prefs.bright = self.bright;
+                self.prefs.save();
+            }
+            Hit::StatusBar => {
+                let open = tap || dy > 30.0;
+                self.qs.go(open);
+                if open {
+                    self.set_edit(None);
+                }
+            }
+            Hit::QsBar => self.qs.go(!(tap || dy < -30.0)),
+            Hit::DrawerBar => self.drawer.go(dy <= 30.0),
+            Hit::Pill => {
+                let swipe = dy < -30.0;
+                if self.win.open {
+                    if tap && self.pill_seen || swipe {
+                        self.win.close(self.home_rect());
+                    } else {
+                        self.win.open(self.home_rect());
+                    }
+                } else if self.drawer.open {
+                    self.drawer.up = true;
+                    self.drawer.go(!(tap || swipe));
+                } else if self.rec.open {
+                    self.rec.go(!(tap || swipe));
+                } else {
+                    self.drawer.go(swipe);
+                    if swipe {
+                        self.set_edit(None);
+                    }
+                }
+            }
+            Hit::Recent(_) if !tap => {
+                self.recents.release();
+            }
+            // Botões só agem se o dedo sair sobre o mesmo botão
+            hit if !p.long && self.hit(p.at) == hit => match hit {
+                Hit::Slot(i) if self.edit.is_some() => self.set_edit(Some(i)),
+                Hit::Slot(i) => self.launch(self.slots[i], Self::tile_rect(self.slot(i))),
+                Hit::Choice(app) => {
+                    if let Some(e) = self.edit {
+                        // Se a app já está noutro lugar, as duas trocam
+                        if let Some(o) = self.slots.iter().position(|&a| a == app) {
+                            self.slots[o] = self.slots[e];
+                        }
+                        self.slots[e] = app;
+                        self.prefs.slots = self.slots;
+                        self.prefs.save();
+                        self.set_edit(None);
+                    }
+                }
+                Hit::DrawerApp(i) => self.launch(i, Self::tile_rect(Self::drawer_app(i))),
+                Hit::Recent(recents::Zone::Card(i)) => {
+                    self.recents.release();
+                    if let Some(app) = self.recents.app(i) {
+                        self.recents.set_ghost(Some(app));
+                        self.launch(app, self.recents.rect(app, self.h));
+                    }
+                }
+                Hit::Recent(recents::Zone::CloseAll) => {
+                    for a in [TERMINAL, NOTES, CALC] {
+                        self.reset_app(a);
+                    }
+                    self.recents.clear();
+                    self.rec.go(false);
+                }
+                Hit::Recent(recents::Zone::Outside) => self.rec.go(false),
+                Hit::Toggle(MOBILE) => {}
+                Hit::Toggle(0) => {
+                    self.shoot();
+                    self.wifi.open();
+                    self.win_l = None;
+                    self.qs.go(false);
+                    self.launch(WIFI, [39.0, self.h * 0.1, 312.0, self.h * 0.8, 0.0]);
+                }
+                Hit::Wifi(k) => self.wifi_key(k, p.time),
+                Hit::App(a) => self.app_act(a, p.time, p.at),
+                Hit::Term(_) if tap => self.term.toggle_keyboard(),
+                Hit::Toggle(i) => {
+                    self.on[i] = !self.on[i];
+                    self.look.pop[i].v = if self.on[i] { 9.0 } else { -6.0 };
+                    let (name, icon) = TOGGLES[i];
+                    self.announce(icon, name, if self.on[i] { "Ligado" } else { "Desligado" });
+                    self.qs_l = None;
+                    self.forget_layers();
+                }
+                Hit::Scrim => self.qs.go(false),
+                Hit::MenuScrim => self.menu.go(false),
+                Hit::PowerOff => self.confirm(0, libc::LINUX_REBOOT_CMD_POWER_OFF),
+                Hit::Restart => self.confirm(1, libc::LINUX_REBOOT_CMD_RESTART),
+                Hit::Nothing => self.set_edit(None),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    /// Tempo que falta para o toque longo, se houver um em curso.
+    fn long_press_left(&self) -> Option<Duration> {
+        let p = self.press.as_ref()?;
+        let on_slot = matches!(p.hit, Hit::Slot(_)) && self.hit(p.at) == p.hit;
+        (on_slot && !p.long).then(|| LONG_PRESS.saturating_sub(p.since.elapsed()))
+    }
+
+    fn long_press(&mut self) {
+        let Some(p) = &mut self.press else { return };
+        p.long = true;
+        if let Hit::Slot(i) = p.hit {
+            self.hint = false;
+            self.set_edit(Some(i));
+        }
+    }
+
+    /// Avança animações e temporizadores; devolve se há algo novo a mostrar.
+    fn tick(&mut self) -> bool {
+        if self.long_press_left() == Some(Duration::ZERO) {
+            self.long_press();
+        }
+        if self.rest_left() == Some(Duration::ZERO) {
+            self.open_recents();
+        }
+        let mut typed = false;
+        if let Some((up, _)) = self.volume_key.filter(|(_, at)| *at <= Instant::now()) {
+            self.change_volume(up);
+            self.volume_key = Some((up, Instant::now() + Duration::from_millis(90)));
+        }
+        if let Some((hit, at)) = self.repeat {
+            if at <= Instant::now() {
+                typed = self.type_key(hit, Duration::ZERO);
+            }
+        }
+        if self.power.is_some_and(|(at, _)| at.elapsed() >= POWER_HOLD) {
+            self.power = None;
+            self.press = None;
+            self.show_menu();
+        }
+        let now = clock();
+        let minute = now.time != self.clock.time;
+        self.clock = now;
+        if minute {
+            self.forget_layers();
+        }
+        let mut splash = self.splash.is_some();
+        if let Some(sp) = &mut self.splash {
+            sp.step();
+        }
+        if let Some(sp) = self.splash.take_if(|sp| sp.t >= sp.length()) {
+            splash = true;
+            if let Some(cmd) = sp.end {
+                self.halt(cmd);
+            }
+        }
+        let a = self.drawer.tick();
+        let b = self.win.tick();
+        let c = self.qs.tick();
+        let mut e = false;
+        if !self.loaded && (settings::ready() || self.look.born.elapsed().as_secs() > 15) {
+            self.load();
+            e = true;
+        }
+        if self.clock_app.alarm() == Some(Duration::ZERO) {
+            self.clock_app.finish();
+            if self.off {
+                self.off = false;
+                self.light.set(Some(self.bright));
+            }
+            self.announce(APPS[CLOCK].1, "Temporizador", "Terminou");
+            self.island.hold(Duration::from_secs(20));
+            (self.win_l, e) = (None, true);
+        }
+        if self.clock_left() == Some(Duration::ZERO) {
+            (self.win_l, e) = (None, true);
+        }
+        let wait = self.pin.wait().map(|d| d.as_secs());
+        if wait != self.pin_wait {
+            (self.pin_wait, self.pad_l, e) = (wait, None, true);
+        }
+        if !self.lock.open && self.lock.pos <= 0.0 && self.pad.open {
+            self.pad.go(false);
+            self.pad.drag(0.0);
+        }
+        let show = self.press.as_ref().is_some_and(|p| p.hit == Hit::Pill) || self.pill_left() != Some(Duration::ZERO);
+        if show != self.pill.open {
+            self.pill.go(show);
+        }
+        let d = e | self.pill.tick() | self.pad.tick() | self.lock.tick() | self.menu.tick() | self.rec.tick() | self.recents.tick() | self.island.tick();
+        // Tapada pela app que se escolheu, a multitarefa já não faz falta
+        if self.win.anim.is_none() && self.press.is_none() {
+            self.recents.set_ghost(None);
+        }
+        if let Some(app) = self.recents.take_thrown() {
+            self.close_app(app);
+        }
+        let icons = !self.off && self.animate_icons();
+        if self.win.open && self.win.pos >= 1.0 && self.rec.open {
+            self.rec.go(false);
+            self.rec.drag(0.0);
+        }
+        !self.off && (typed || icons || splash || a || b || c || d || minute || self.home_l.is_none() && self.lock.pos < 1.0)
+    }
+
+    /// Tempo até a barra de gestos se esconder; None fora das apps.
+    fn pill_left(&self) -> Option<Duration> {
+        let inside = self.win.open && !self.lock.open && !self.qs.open && !self.off;
+        inside.then(|| PILL_STAY.saturating_sub(self.touched.elapsed()))
+    }
+
+    /// Captura do ecrã a um terço do tamanho, em PPM (comando "screen").
+    fn capture(&mut self) -> std::io::Result<()> {
+        self.prepare();
+        let (w, h) = (self.w / 3, self.hpx / 3);
+        let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
+        let mut rows = vec![vec![0; self.w * 4]; 3];
+        for y in 0..h {
+            for (k, row) in rows.iter_mut().enumerate() {
+                self.paint_row(y * 3 + k, row);
+            }
+            for x in 0..w {
+                for c in [2, 1, 0] {
+                    let sum: u32 = rows.iter().map(|r| (0..3).map(|i| r[(x * 3 + i) * 4 + c] as u32).sum::<u32>()).sum();
+                    out.push((sum / 9) as u8);
+                }
+            }
+        }
+        std::fs::write("/tmp/ecra.novo", out)?;
+        std::fs::rename("/tmp/ecra.novo", "/tmp/ecra")
+    }
+
+    /// Quando o relógio à vista precisa de novo desenho.
+    fn clock_left(&self) -> Option<Duration> {
+        let seen = self.app == CLOCK && self.win.open && self.win.anim.is_none() && !self.off && !self.lock.open;
+        self.clock_app.refresh().filter(|_| seen).map(|r| r.saturating_sub(self.clock_drawn.elapsed()))
+    }
+
+    fn animating(&self) -> bool {
+        self.pad.anim.is_some() || self.pill.anim.is_some() || self.splash.is_some() || self.drawer.anim.is_some() || self.win.anim.is_some() || self.qs.anim.is_some() || self.lock.anim.is_some() || self.menu.anim.is_some()
+            || self.rec.anim.is_some() || self.recents.moving() || self.look.moving || self.island.moving()
+    }
+}
+
+static DEMO: AtomicBool = AtomicBool::new(false);
+static CAPTURE: AtomicBool = AtomicBool::new(false);
+extern "C" fn on_capture(_: libc::c_int) {
+    CAPTURE.store(true, Ordering::Relaxed);
+}
+extern "C" fn on_demo(_: libc::c_int) {
+    DEMO.store(true, Ordering::Relaxed);
+}
+
+/// Mede os quadros de uma sequência seguida e guarda o resumo em
+/// /tmp/desempenho (comando "bench" do shell).
+#[derive(Default)]
+struct Stats {
+    frames: Vec<f32>,
+    summary: String,
+}
+
+impl Stats {
+    fn finish(&mut self) {
+        if self.frames.len() >= 5 {
+            self.frames.sort_by(f32::total_cmp);
+            let n = self.frames.len();
+            let avg = self.frames.iter().sum::<f32>() / n as f32;
+            self.summary += &format!(
+                "{n} quadros: média {avg:.1} ms, 95% até {:.1} ms, pior {:.1} ms\n",
+                self.frames[n * 95 / 100], self.frames[n - 1]
+            );
+            let lines: Vec<&str> = self.summary.lines().collect();
+            self.summary = lines[lines.len().saturating_sub(12)..].join("\n") + "\n";
+            let _ = std::fs::write("/tmp/desempenho", &self.summary);
+        }
+        self.frames.clear();
+    }
+}
+
+fn main() {
+    hw::use_fast_cores();
+    unsafe { libc::signal(libc::SIGUSR1, on_demo as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+    unsafe { libc::signal(libc::SIGUSR2, on_capture as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+    let mut screen = loop {
+        match display::Display::open() {
+            Ok(d) => break d,
+            Err(e) => {
+                eprintln!("[ui] sem tela: {e}");
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        }
+    };
+    let mut ui = Ui::new(screen.w, screen.h);
+    ui.battery = ui.meter.read();
+    ui.check_wifi();
+    let mut wifi_checked = Instant::now();
+    let mut input = input::Input::default();
+    input.scan();
+    ui.light.set(Some(ui.bright));
+    // Só no arranque: se a interface reiniciar, abre logo
+    if std::fs::File::create_new("/run/lunar-ui").is_ok() {
+        ui.splash = Some(Splash::new(None));
+    }
+    let mut stats = Stats::default();
+    let mut demo = 0;
+    let mut scanned = Instant::now();
+    let mut redraw = true;
+    let mut first = true;
+    loop {
+        let started = Instant::now();
+        // Demonstração: abre e fecha a lista, para medir sem dedos
+        if DEMO.swap(false, Ordering::Relaxed) {
+            demo = 6;
+            ui.lock.drag(0.0);
+            ui.lock.open = false;
+        }
+        if demo > 0 && !ui.animating() {
+            demo -= 1;
+            ui.drawer.go(demo % 2 == 1);
+        }
+        let shown = ui.tick() || redraw;
+        if shown {
+            ui.prepare();
+            if let Err(e) = screen.present(|y, line| ui.paint_row(y, line)) {
+                eprintln!("[ui] erro ao mostrar o quadro: {e}");
+                std::process::exit(1);
+            }
+            if first {
+                println!("[ui] pronta em {}x{}", screen.w, screen.h);
+                first = false;
+            }
+            stats.frames.push(started.elapsed().as_secs_f32() * 1000.0);
+        }
+        if CAPTURE.swap(false, Ordering::Relaxed) {
+            if let Err(e) = ui.capture() {
+                eprintln!("[ui] captura: {e}");
+            }
+        }
+        let wait = if ui.animating() || demo > 0 {
+            FRAME.saturating_sub(started.elapsed())
+        } else if ui.press.is_none() && ui.prepare_ahead() {
+            stats.finish();
+            Duration::ZERO
+        } else {
+            if ui.press.is_none() {
+                stats.finish();
+            }
+            let w = ui.clock.next.min(if ui.off { RESCAN } else { WIFI_CHECK });
+            let w = ui.power.map_or(w, |(at, _)| w.min(POWER_HOLD.saturating_sub(at.elapsed())));
+            let w = ui.repeat.map_or(w, |(_, at)| w.min(at.saturating_duration_since(Instant::now())));
+            let keys = ui.volume_key.map(|(_, at)| at.saturating_duration_since(Instant::now()));
+            [ui.long_press_left(), ui.rest_left(), ui.island.left(), keys, ui.clock_left(), ui.clock_app.alarm(), ui.pill_left().filter(|l| !l.is_zero())].into_iter().flatten().fold(w, Duration::min)
+        };
+        let mut fds = input.fds();
+        fds.extend(ui.term.fd());
+        unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, wait.as_micros().div_ceil(1000) as i32) };
+        let events = input.read();
+        redraw = !events.is_empty();
+        for e in events {
+            ui.event(e);
+        }
+        redraw |= ui.check_term();
+        if wifi_checked.elapsed() >= WIFI_CHECK {
+            wifi_checked = Instant::now();
+            redraw |= ui.check_wifi();
+            let b = ui.meter.read();
+            if b != ui.battery {
+                ui.set_battery(b);
+                redraw = true;
+            }
+        }
+        if scanned.elapsed() >= RESCAN {
+            input.scan();
+            scanned = Instant::now();
+        }
+    }
+}

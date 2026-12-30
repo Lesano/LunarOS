@@ -1,0 +1,64 @@
+# LunarOS
+
+Um sistema próprio para o **Xiaomi Mi 8 Lite** (`platina`, Snapdragon 660): kernel Linux, com arranque, interface, Wi-Fi e apps escritos de raiz em Rust.
+
+![Início, apps, multitarefa, definições no modo claro e htop no Terminal](docs/capturas.png)
+
+> **Experimental.** Arranca só na memória, com `fastboot boot`. Precisa de bootloader desbloqueado e só serve para este modelo. Usa por tua conta e risco.
+
+## O que já funciona
+
+- Ecrã, toque, brilho, bateria e botões
+- Início, lista de apps, multitarefa, definições rápidas, ecrã de bloqueio com PIN
+- Avisos que crescem a partir do recorte da câmara
+- Modo claro, cores e forma dos ícones
+- Wi-Fi com WPA2 (testado em 2,4 GHz), endereço e hora automáticos
+- Notas, Calendário, Calculadora, Relógio e Terminal
+- Programas do Alpine Linux no Terminal, com `apk add`
+
+## O que ainda não funciona
+
+- Som, câmara, Bluetooth, chamadas, mensagens e dados móveis
+- Controlo da carga da bateria
+- O PIN protege só o ecrã: quem ligar um cabo USB tem acesso total ao sistema. Os dados e as palavras-passe do Wi-Fi não estão cifrados
+
+## Como está organizado
+
+| Pasta | Conteúdo |
+|---|---|
+| `init/` | Primeiro processo: arranque, serviços, modem, Wi-Fi, armazenamento e comandos `lunar` |
+| `ui/` | Interface e apps, desenhadas directamente no ecrã (DRM) |
+| `kernel/` | Opções e alterações ao kernel |
+| `scripts/` | Compilar, arrancar e testar |
+
+## Compilar
+
+Feito em Ubuntu no WSL2. São precisos o Rust com o alvo `aarch64-unknown-linux-musl`, o `gcc-aarch64-linux-gnu` e as ferramentas habituais para compilar o kernel.
+
+```sh
+scripts/obter-kernel.sh      # só da primeira vez
+scripts/build-kernel.sh
+scripts/build-initramfs.sh   # descarrega também o BusyBox e a base do Alpine
+scripts/build-bootimg.py     # cria build/boot.img
+```
+
+O `scripts/run-qemu.sh` corre o sistema no computador. Espera o QEMU em `third_party/host/root`.
+
+## Arrancar no telemóvel
+
+Com o telemóvel em FASTBOOT:
+
+```sh
+fastboot boot build/boot.img
+```
+
+Não grava nada: ao reiniciar volta o que lá estava. O `scripts/arrancar.sh` faz o mesmo a partir do WSL, com o fastboot em `C:\platform-tools`.
+
+**`scripts/instalar-dados.sh --apagar` apaga todos os dados do Android** (a partição `userdata`) para o LunarOS poder guardar ficheiros. Sem isso o sistema arranca, mas não guarda nada.
+
+## Créditos
+
+- Kernel: [sdm660-mainline](https://github.com/sdm660-mainline/linux). As alterações em `kernel/patches` seguem a licença do kernel, GPL-2.0
+- [BusyBox](https://busybox.net) e [Alpine Linux](https://alpinelinux.org), descarregados ao compilar
+- Letras [Inter](https://rsms.me/inter/) e [JetBrains Mono](https://www.jetbrains.com/lp/mono/), com licença OFL (em `ui/fonts`)
+- Firmware do modem e do Wi-Fi: lido do próprio telemóvel, não está incluído aqui

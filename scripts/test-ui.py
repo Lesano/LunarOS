@@ -21,7 +21,7 @@ try:
     drawer = lambda a: a(10, 2) == SHEET and a(30, 200) == SURFACE
     expect("abre todas as apps", drawer, "2-todas-as-apps")
     swipe(195, 80, 300, release=False)
-    expect("barras ficam fixas", lambda a: a(10, 300) not in (BG, SHEET) and a(195, H - 11) == FG
+    expect("barras ficam fixas", lambda a: a(10, 300) == SHEET and a(30, 200) != SURFACE and a(195, H - 11) == FG
            and FG in {a(x / 4, 22) for x in range(1200, 1470)}, "11-menu-a-abrir")
     pos(195, 80); btn(False)
     expect("lista volta", drawer)
@@ -56,9 +56,9 @@ try:
         return sum(a.px[(y * w + x) * 3] > 150 for y in range(36, 84) for x in range(186, 386))
     time.sleep(3)  # a ilha tapa os avisos por um momento
     one = notices(shot())
-    tap(290, 140)
+    tap(225, 140)
     expect("Bluetooth aparece à esquerda", lambda a: qs(a) and notices(a) > one + 50 > 50, "16-avisos")
-    tap(290, 140)
+    tap(225, 140)
     expect("Bluetooth sai", lambda a: qs(a) and notices(a) == one)
     tap(280, 292)
     expect("brilho", lambda a: a(290, 292) == FG and a(330, 292) == "24252c", "5-brilho")

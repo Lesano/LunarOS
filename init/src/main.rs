@@ -14,6 +14,7 @@ mod shell;
 mod touch;
 mod usb;
 mod wifi;
+mod bt;
 mod wpa;
 
 use std::ffi::CString;
@@ -167,6 +168,10 @@ fn main() {
             wait_start();
             return wifi::run();
         }
+        Some("bluetooth") => {
+            wait_start();
+            return bt::run();
+        }
         _ => {}
     }
     if std::process::id() != 1 {
@@ -214,6 +219,7 @@ fn main() {
     ];
     services.push(Service { name: "modem", path: "/proc/self/exe", arg: Some("modem"), tty: false, pid: 0 });
     services.push(Service { name: "wifi", path: "/proc/self/exe", arg: Some("wifi"), tty: false, pid: 0 });
+    services.push(Service { name: "bluetooth", path: "/proc/self/exe", arg: Some("bluetooth"), tty: false, pid: 0 });
     if quiet {
         services.retain(|s| s.name != "shell");
     }

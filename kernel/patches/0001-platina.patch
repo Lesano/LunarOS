@@ -1,8 +1,16 @@
 diff --git a/arch/arm64/boot/dts/qcom/sdm660-xiaomi-platina.dts b/arch/arm64/boot/dts/qcom/sdm660-xiaomi-platina.dts
-index 2ca576b05..2fe1c15f6 100644
+index 2ca576b05..a22b7f126 100644
 --- a/arch/arm64/boot/dts/qcom/sdm660-xiaomi-platina.dts
 +++ b/arch/arm64/boot/dts/qcom/sdm660-xiaomi-platina.dts
-@@ -38,7 +38,8 @@ framebuffer@9d400000 {
+@@ -23,6 +23,7 @@ / {
+ 
+ 	aliases {
+ 		serial0 = &blsp1_uart2;
++		serial1 = &blsp2_uart1;
+ 	};
+ 
+ 	chosen {
+@@ -38,7 +39,8 @@ framebuffer@9d400000 {
  			width = <1080>;
  			height = <2280>;
  			stride = <(1080 * 4)>;
@@ -12,7 +20,7 @@ index 2ca576b05..2fe1c15f6 100644
  		};
  	};
  
-@@ -177,6 +178,7 @@ ts_vdd_vreg: ts-vdd-vreg {
+@@ -177,6 +179,7 @@ ts_vdd_vreg: ts-vdd-vreg {
  		regulator-max-microvolt = <1800000>;
  		startup-delay-us = <4000>;
  		enable-active-high;
@@ -20,7 +28,7 @@ index 2ca576b05..2fe1c15f6 100644
  		regulator-boot-on;
  		gpio = <&tlmm 73 GPIO_ACTIVE_HIGH>;
  		pinctrl-names = "default";
-@@ -260,11 +262,94 @@ touchscreen@1 {
+@@ -260,11 +263,108 @@ touchscreen@1 {
  		pinctrl-names = "default";
  		interrupts-extended = <&tlmm 67 IRQ_TYPE_EDGE_FALLING>;
  		reset-gpios = <&tlmm 66 GPIO_ACTIVE_LOW>;
@@ -112,10 +120,24 @@ index 2ca576b05..2fe1c15f6 100644
 +	status = "okay";
 +};
 +
++/* Bluetooth: mesmo chip do Wi-Fi, com as mesmas alimentações */
++&blsp2_uart1 {
++	status = "okay";
++
++	bluetooth {
++		compatible = "qcom,wcn3990-bt";
++		vddio-supply = <&vreg_l13a_1p8>;
++		vddxo-supply = <&vreg_l9a_1p8>;
++		vddrf-supply = <&vreg_l6a_1p3>;
++		vddch0-supply = <&vreg_l19a_3p3>;
++		max-speed = <3200000>;
++	};
++};
++
  &blsp1_uart2 {
  	status = "okay";
  };
-@@ -579,6 +664,8 @@ vreg_l11a_1p8: l11 {
+@@ -579,6 +679,8 @@ vreg_l11a_1p8: l11 {
  			regulator-max-microvolt = <1944000>;
  			regulator-enable-ramp-delay = <250>;
  			regulator-ramp-delay = <0>;

@@ -43,6 +43,10 @@ pub struct Settings {
     /// Nomes por baixo dos ícones
     pub labels: bool,
     pub vibrate: bool,
+    pub quiet: bool,
+    /// Modo de voo: 0 desligado; senão 1, mais 2 se o Wi-Fi estava ligado e 4
+    /// se era o Bluetooth
+    pub plane: u8,
     pub widgets: Vec<u8>,
     pub bright: f32,
     pub slots: [usize; 4],
@@ -52,7 +56,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { light: false, icon: 0, clock: 0, shape: 0, accent: 0, tiles: 0, menu: 0, wall_lock: 0, wall_home: 0, face: 0, size: 1, place: 0, battery: 0, percent: true, hour: 0, bar_wifi: true, notices: true, tint: false, labels: true, vibrate: true, widgets: vec![], bright: 0.7, slots: [5, 6, 10, 9], pin: None }
+        Self { light: false, icon: 0, clock: 0, shape: 0, accent: 0, tiles: 0, menu: 0, wall_lock: 0, wall_home: 0, face: 0, size: 1, place: 0, battery: 0, percent: true, hour: 0, bar_wifi: true, notices: true, tint: false, labels: true, vibrate: true, quiet: false, plane: 0, widgets: vec![], bright: 0.7, slots: [5, 6, 10, 9], pin: None }
     }
 }
 
@@ -105,6 +109,8 @@ impl Settings {
                 "avisos" => s.notices = v != "0",
                 "barra_com_cor" => s.tint = v == "1",
                 "vibrar" => s.vibrate = v != "0",
+                "silencio" => s.quiet = v == "1",
+                "voo" => s.plane = upto(v, 8, 0),
                 "nomes" => s.labels = v != "0",
                 "widgets" => {
                     s.widgets.clear();
@@ -136,9 +142,9 @@ impl Settings {
             self.widgets.iter().map(u8::to_string).collect::<Vec<_>>().join(","), self.bright
         );
         t += &format!(
-            "destaque={}\nfundo_bloqueio={}\nfundo_inicio={}\nmostrador={}\ntamanho={}\nlugar={}\nhora={}\nwifi_na_barra={}\navisos={}\nbarra_com_cor={}\nfundo_icones={}\nmenu={}\n",
+            "destaque={}\nfundo_bloqueio={}\nfundo_inicio={}\nmostrador={}\ntamanho={}\nlugar={}\nhora={}\nwifi_na_barra={}\navisos={}\nbarra_com_cor={}\nfundo_icones={}\nmenu={}\nsilencio={}\nvoo={}\n",
             self.accent, self.wall_lock, self.wall_home, self.face, self.size, self.place,
-            self.hour, self.bar_wifi as u8, self.notices as u8, self.tint as u8, self.tiles, self.menu
+            self.hour, self.bar_wifi as u8, self.notices as u8, self.tint as u8, self.tiles, self.menu, self.quiet as u8, self.plane
         );
         if let Some(p) = &self.pin {
             t += &format!("pin={p}\n");
@@ -387,6 +393,7 @@ impl App {
         let pin = if s.pin.is_some() { "PIN ligado" } else { "PIN desligado" };
         let rows = [
             ("Wi-Fi", "Redes e palavras-passe", "M2.5 9a14 14 0 0 1 19 0M5.8 12.6a9 9 0 0 1 12.4 0M9 16a4.5 4.5 0 0 1 6 0M12 19.4v.1", Act::Wifi),
+            ("Bluetooth", "Aparelhos por perto", "M7 7.5l10 9L12 21V3l5 4.5-10 9", Act::Bluetooth),
             ("Personalização", "Fundos, cores, relógio e barra", "M12 3a9 9 0 1 0 0 18c1.6 0 2-1 1.6-2.2c-.5-1.5.4-2.8 2-2.8H18a3 3 0 0 0 3-3C21 7 17 3 12 3zM7.5 11.5v.1M10.5 7.5v.1M15 7.8v.1", Act::LookPage),
             ("Bateria", hw::state(power).0, "M4 7.5h13a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2zM22 11v2M5.5 11v2M9 11v2", Act::BatteryPage),
             ("Segurança", pin, "M6 11h12v9H6zM8.5 11V7.5a3.5 3.5 0 0 1 7 0V11", Act::SafePage),
@@ -456,7 +463,7 @@ mod tests {
 
     #[test]
     fn guarda_e_le() {
-        let s = Settings { light: true, icon: 3, clock: 5, shape: 1, accent: 8, tiles: 2, menu: 1, wall_lock: 7, wall_home: 2, face: 4, size: 0, place: 2, battery: 2, percent: false, hour: 2, bar_wifi: false, notices: false, tint: true, labels: false, vibrate: false, widgets: vec![3, 0], bright: 0.25, slots: [9, 8, 2, 11], pin: Some("aa:bb".into()) };
+        let s = Settings { light: true, icon: 3, clock: 5, shape: 1, accent: 8, tiles: 2, menu: 1, wall_lock: 7, wall_home: 2, face: 4, size: 0, place: 2, battery: 2, percent: false, hour: 2, bar_wifi: false, notices: false, tint: true, labels: false, vibrate: false, quiet: true, plane: 5, widgets: vec![3, 0], bright: 0.25, slots: [9, 8, 2, 11], pin: Some("aa:bb".into()) };
         assert_eq!(Settings::parse(&s.text()), s);
         assert_eq!(Settings::parse("lixo\nforma=x\natalhos=1,2\natalhos=99,1,2,3\n"), Settings::default());
     }

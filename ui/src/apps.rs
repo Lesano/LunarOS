@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 pub enum Act {
     Back,
     // Definições
+    Bluetooth,
+    BtSwitch,
     Light,
     Icon(u8),
     Clock(u8),

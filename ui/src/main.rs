@@ -26,6 +26,7 @@ mod theme;
 mod terminal;
 mod wall;
 mod widgets;
+mod bt;
 mod wifi;
 mod window;
 
@@ -101,6 +102,9 @@ const TOGGLES: [(&str, &str); 6] = [
 /// O modem ainda não faz chamadas nem dados: o botão fica apagado
 const MOBILE: usize = 1;
 const TORCH: usize = 3;
+const BLUETOOTH: usize = 2;
+const QUIET: usize = 4;
+const PLANE: usize = 5;
 
 const NOTES: usize = 5;
 const CALENDAR: usize = 6;
@@ -110,6 +114,7 @@ const SETTINGS: usize = 10;
 const CALC: usize = 11;
 /// Ecrã do Wi-Fi: usa a janela das apps, mas não está na lista
 const WIFI: usize = APPS.len();
+const BT: usize = WIFI + 1;
 const WIFI_CHECK: Duration = Duration::from_millis(500);
 
 /// Botões que deixam um aviso na barra de status quando ligados
@@ -483,6 +488,9 @@ struct Ui {
     meter: hw::Meter,
     buzz: hw::Buzz,
     wifi: wifi::Page,
+    bt: bt::Page,
+    /// Falta desligar os rádios, por se ter arrancado em modo de voo
+    plane_due: bool,
     term: terminal::Terminal,
     /// Tecla premida que se repete, e quando
     repeat: Option<(Hit, Instant)>,
@@ -498,7 +506,7 @@ struct Ui {
     island: island::Island,
     back: Back,
     /// De onde se abriu o Wi-Fi, para voltar lá
-    wifi_from: bool,
+    page_from: bool,
     prefs: settings::Settings,
     prefs_app: settings::App,
     /// As definições já foram lidas; antes disso não se desbloqueia
@@ -574,6 +582,8 @@ impl Ui {
             meter: hw::Meter::default(),
             buzz: hw::Buzz::default(),
             wifi: wifi::Page::default(),
+            bt: bt::Page::default(),
+            plane_due: false,
             term: terminal::Terminal::new(w, s, hpx as f32 / s),
             repeat: None,
             light: hw::Backlight::find(),
@@ -586,7 +596,7 @@ impl Ui {
             rec_l: None,
             island: island::Island::default(),
             back: Back::default(),
-            wifi_from: false,
+            page_from: false,
             prefs: settings::Settings::default(),
             prefs_app: settings::App::default(),
             loaded: false,
@@ -672,9 +682,8 @@ impl Ui {
     fn animate_icons(&mut self) -> bool {
         let st = &self.wifi.status;
         let look = &mut self.look;
-        let plane = self.on[5];
-        let joining = st.joining() && !plane;
-        look.there.to = ((st.connected().is_some() || joining) && !plane) as u8 as f32;
+        let joining = st.joining();
+        look.there.to = (st.connected().is_some() || joining) as u8 as f32;
         if let Some(b) = st.bars(look.bars) {
             look.bars = b;
             look.level.to = b as f32;
@@ -894,6 +903,7 @@ impl Ui {
             NOTES => self.notes.draw(&mut v),
             CALENDAR => self.calendar.draw(&mut v),
             CALC => self.calc.draw(&mut v),
+            BT => self.bt.draw(&mut v),
             SETTINGS => self.prefs_app.draw(&mut v, &self.prefs, self.battery),
             app => {
                 apps::title(&mut v, APPS[app].0);
@@ -1470,6 +1480,8 @@ impl Ui {
         println!("[ui] dados lidos");
         self.prefs = settings::Settings::load();
         self.prefs.apply();
+        (self.on[QUIET], self.on[PLANE]) = (self.prefs.quiet, self.prefs.plane != 0);
+        self.plane_due = self.on[PLANE];
         self.slots = self.prefs.slots;
         self.bright = self.prefs.bright;
         if !self.off {
@@ -1498,6 +1510,15 @@ impl Ui {
                 self.wifi.open();
                 self.launch(WIFI, Self::tile_rect(self.slot(0)));
             }
+            SETTINGS if a == Act::Bluetooth => {
+                self.shoot();
+                self.bt.open();
+                self.launch(BT, Self::tile_rect(self.slot(0)));
+            }
+            BT => match a {
+                Act::Back => self.leave_page(),
+                _ => self.toggle_bt(),
+            },
             SETTINGS => {
                 if self.prefs_app.act(a, &mut self.prefs) {
                     self.prefs.save();
@@ -1548,7 +1569,7 @@ impl Ui {
 
     /// Guarda a imagem da app aberta, para o cartão da multitarefa.
     fn shoot(&mut self) {
-        if let Some(l) = self.win_l.as_ref().filter(|_| self.win.open && self.app != WIFI) {
+        if let Some(l) = self.win_l.as_ref().filter(|_| self.win.open && self.app < WIFI) {
             self.recents.front(self.app);
             self.recents.shoot(self.app, l, self.s);
         }
@@ -1560,7 +1581,7 @@ impl Ui {
         self.rec.go(true);
         if self.win.pos > 0.0 {
             // A janela em que se estava encolhe até ser o cartão
-            let to = if self.app == WIFI { self.home_rect() } else { self.recents.rect(self.app, self.h) };
+            let to = if self.app >= WIFI { self.home_rect() } else { self.recents.rect(self.app, self.h) };
             self.recents.set_ghost(Some(self.app));
             self.win.close(to);
         }
@@ -1641,7 +1662,7 @@ impl Ui {
 
     fn set_battery(&mut self, b: Option<(u8, bool)>) {
         if let (Some((_, was)), Some((level, is))) = (self.battery, b) {
-            if was != is {
+            if was != is && !self.on[QUIET] {
                 let icon = "M13 3L5 13.5h6L10 21l8-10.5h-6z";
                 self.announce(icon, "Carregador", Kind::Short(format!("{level}%"), is));
             }
@@ -1662,7 +1683,7 @@ impl Ui {
 
     /// Abre uma app; a janela cresce a partir de `from`.
     fn launch(&mut self, app: usize, from: window::Rect) {
-        self.wifi_from = app == WIFI && self.win.open && self.app == SETTINGS;
+        self.page_from = app >= WIFI && self.win.open && self.app == SETTINGS;
         if app != self.app {
             self.shoot();
             self.app = app;
@@ -1751,16 +1772,58 @@ impl Ui {
         }
     }
 
+    /// Sai do Wi-Fi ou do Bluetooth para onde se estava antes.
+    fn leave_page(&mut self) {
+        if self.page_from {
+            self.launch(SETTINGS, self.home_rect());
+        } else {
+            self.drawer.go(false);
+            self.drawer.drag(0.0);
+            self.win.close(self.home_rect());
+        }
+    }
+
+    fn toggle_bt(&mut self) {
+        self.bt.set(!self.bt.on);
+        self.on[BLUETOOTH] = self.bt.on;
+        (self.win_l, self.qs_l, self.bars) = (None, None, None);
+    }
+
+    fn toggle_wifi(&mut self) {
+        self.wifi.act(wifi::Key::Switch, Duration::ZERO);
+        (self.win_l, self.qs_l, self.bars) = (None, None, None);
+    }
+
+    /// Modo de voo: cala os rádios e, ao sair, repõe os que estavam ligados.
+    fn set_plane(&mut self, on: bool) {
+        let (wifi, bt) = (self.wifi.status.on, self.bt.on);
+        let back = std::mem::replace(&mut self.prefs.plane, if on { 1 | (wifi as u8) << 1 | (bt as u8) << 2 } else { 0 });
+        if wifi && on || !wifi && !on && back & 2 != 0 {
+            self.toggle_wifi();
+        }
+        if bt && on || !bt && !on && back & 4 != 0 {
+            self.toggle_bt();
+        }
+        self.plane_due = false;
+        self.prefs.save();
+    }
+
+    fn check_bt(&mut self) -> bool {
+        let visible = self.app == BT && self.win.open && !self.off && !self.lock.open;
+        if self.press.is_some() || !self.bt.refresh(visible) {
+            return false;
+        }
+        self.on[BLUETOOTH] = self.bt.on;
+        (self.qs_l, self.bars) = (None, None);
+        if self.app == BT {
+            self.win_l = None;
+        }
+        true
+    }
+
     fn wifi_key(&mut self, k: wifi::Key, time: Duration) {
         if k == wifi::Key::Back && self.wifi.top() {
-            if self.wifi_from {
-                self.launch(SETTINGS, self.home_rect());
-            } else {
-                self.drawer.go(false);
-                self.drawer.drag(0.0);
-                self.win.close(self.home_rect());
-            }
-            return;
+            return self.leave_page();
         }
         self.wifi.act(k, time);
         self.win_l = None;
@@ -1777,8 +1840,13 @@ impl Ui {
         if self.press.is_some() || !self.wifi.refresh(self.wifi_visible()) {
             return false;
         }
+        if self.plane_due && self.wifi.status.on {
+            self.plane_due = false;
+            self.toggle_wifi();
+        }
         let after = self.wifi.status.connected().map(String::from);
         match (before, after) {
+            _ if self.on[QUIET] => {}
             (a, Some(n)) if a.as_ref() != Some(&n) => self.announce(WIFI_ICON, &n, Kind::Switch(true)),
             (Some(_), None) => self.announce(WIFI_ICON, "Wi-Fi", Kind::Switch(false)),
             _ => {}
@@ -2111,6 +2179,24 @@ impl Ui {
                 }
                 Hit::Recent(recents::Zone::Outside) => self.rec.go(false),
                 Hit::Toggle(MOBILE) => {}
+                // No ícone liga e desliga; no resto do botão abre a lista
+                Hit::Toggle(i @ (0 | BLUETOOTH)) if p.at.0 < Self::toggle(i).0 + 52.0 => {
+                    self.vibrate(20);
+                    if i == 0 {
+                        self.toggle_wifi();
+                    } else {
+                        self.toggle_bt();
+                    }
+                    let on = if i == 0 { self.wifi.status.on } else { self.bt.on };
+                    self.look.pop[i].v = if on { 9.0 } else { -6.0 };
+                }
+                Hit::Toggle(BLUETOOTH) => {
+                    self.shoot();
+                    self.bt.open();
+                    self.win_l = None;
+                    self.qs.go(false);
+                    self.launch(BT, [39.0, self.h * 0.1, 312.0, self.h * 0.8, 0.0]);
+                }
                 Hit::Toggle(0) => {
                     self.shoot();
                     self.wifi.open();
@@ -2128,6 +2214,14 @@ impl Ui {
                         self.on[i] = false;
                         self.announce(TOGGLES[i].1, TOGGLES[i].0, Kind::Text("Não disponível".into()));
                         return;
+                    }
+                    match i {
+                        QUIET => {
+                            self.prefs.quiet = self.on[i];
+                            self.prefs.save();
+                        }
+                        PLANE => self.set_plane(self.on[i]),
+                        _ => {}
                     }
                     self.look.pop[i].v = if self.on[i] { 9.0 } else { -6.0 };
                     let (name, icon) = TOGGLES[i];
@@ -2185,7 +2279,7 @@ impl Ui {
     }
 
     fn vibrate(&mut self, ms: u16) {
-        if self.prefs.vibrate {
+        if self.prefs.vibrate && !self.on[QUIET] {
             self.buzz.play(ms);
         }
     }
@@ -2386,6 +2480,7 @@ fn main() {
     let mut ui = Ui::new(screen.w, screen.h);
     ui.battery = ui.meter.read();
     ui.check_wifi();
+    ui.check_bt();
     let mut wifi_checked = Instant::now();
     let mut input = input::Input::default();
     input.scan();
@@ -2459,6 +2554,7 @@ fn main() {
         if wifi_checked.elapsed() >= WIFI_CHECK {
             wifi_checked = Instant::now();
             redraw |= ui.check_wifi();
+            redraw |= ui.check_bt();
             let b = ui.meter.read();
             if b != ui.battery {
                 ui.set_battery(b);

@@ -16,12 +16,14 @@ Um sistema próprio para o **Xiaomi Mi 8 Lite** (`platina`, Snapdragon 660): ker
 - Lanterna e vibração
 - Widgets no início e gesto de voltar nos lados do ecrã
 - Wi-Fi com WPA2 (testado em 2,4 GHz), endereço e hora automáticos
+- Bluetooth: liga e procura aparelhos por perto (ainda não se liga a eles)
+- Modo de voo e silêncio
 - Notas, Calendário, Calculadora, Relógio e Terminal
 - Programas do Alpine Linux no Terminal, com `apk add`
 
 ## O que ainda não funciona
 
-- Som, câmara, Bluetooth, chamadas, mensagens e dados móveis
+- Som, câmara, ligar a aparelhos Bluetooth, chamadas, mensagens e dados móveis
 - Carga rápida
 - O PIN protege só o ecrã: quem ligar um cabo USB tem acesso total ao sistema. Os dados e as palavras-passe do Wi-Fi não estão cifrados
 
@@ -29,7 +31,7 @@ Um sistema próprio para o **Xiaomi Mi 8 Lite** (`platina`, Snapdragon 660): ker
 
 | Pasta | Conteúdo |
 |---|---|
-| `init/` | Primeiro processo: arranque, serviços, modem, Wi-Fi, armazenamento e comandos `lunar` |
+| `init/` | Primeiro processo: arranque, serviços, modem, Wi-Fi, Bluetooth, armazenamento e comandos `lunar` |
 | `ui/` | Interface e apps, desenhadas directamente no ecrã (DRM) |
 | `kernel/` | Opções e alterações ao kernel |
 | `scripts/` | Compilar, arrancar e testar |
@@ -66,7 +68,7 @@ Para o LunarOS arrancar sozinho ao ligar, `scripts/gravar-boot.sh` grava-o na pa
 - Kernel: [sdm660-mainline](https://github.com/sdm660-mainline/linux). As alterações em `kernel/patches` seguem a licença do kernel, GPL-2.0
 - [BusyBox](https://busybox.net) e [Alpine Linux](https://alpinelinux.org), descarregados ao compilar
 - Letras [Inter](https://rsms.me/inter/) e [JetBrains Mono](https://www.jetbrains.com/lp/mono/), com licença OFL (em `ui/fonts`)
-- Firmware do modem e do Wi-Fi: lido do próprio telemóvel, não está incluído aqui
+- Firmware do modem, do Wi-Fi e do Bluetooth: lido do próprio telemóvel, não está incluído aqui
 
 ## Licença
 

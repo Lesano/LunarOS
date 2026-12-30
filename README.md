@@ -62,3 +62,9 @@ Não grava nada: ao reiniciar volta o que lá estava. O `scripts/arrancar.sh` fa
 - [BusyBox](https://busybox.net) e [Alpine Linux](https://alpinelinux.org), descarregados ao compilar
 - Letras [Inter](https://rsms.me/inter/) e [JetBrains Mono](https://www.jetbrains.com/lp/mono/), com licença OFL (em `ui/fonts`)
 - Firmware do modem e do Wi-Fi: lido do próprio telemóvel, não está incluído aqui
+
+## Licença
+
+O código do LunarOS é livre, com a licença [GPL-3.0 ou posterior](LICENSE): podes usá-lo, estudá-lo e alterá-lo, e quem distribuir uma versão alterada tem de partilhar também o código dela.
+
+As excepções são as alterações ao kernel, em `kernel/patches` (GPL-2.0, como o Linux), e as letras, em `ui/fonts` (OFL).

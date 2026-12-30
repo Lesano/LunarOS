@@ -205,6 +205,11 @@ impl Terminal {
         Ok(Session { pty, child, inbox, bell })
     }
 
+    /// Há um programa a correr, além da linha de comandos?
+    pub fn busy(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| unsafe { libc::tcgetpgrp(s.pty.as_raw_fd()) } != s.child.id() as i32)
+    }
+
     pub fn fd(&self) -> Option<libc::pollfd> {
         self.session.as_ref().map(|s| libc::pollfd { fd: s.bell.as_raw_fd(), events: libc::POLLIN, revents: 0 })
     }

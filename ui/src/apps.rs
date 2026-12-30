@@ -16,6 +16,8 @@ pub enum Act {
     // Definições
     Bluetooth,
     BtSwitch,
+    BtDevice(u8),
+    BtForget(u8),
     Light,
     Icon(u8),
     Clock(u8),
@@ -50,8 +52,16 @@ pub enum Act {
     Percent,
     Labels,
     Vibrate,
-    PinSet,
+    CodePage,
+    GesturePage,
+    PinSet(u8),
     PinRemove,
+    Shuffle,
+    HideCode,
+    Layout(u8),
+    Gesture(u8),
+    /// Quadro do desenho: o dedo segue-se à parte
+    Trace,
     Digit(char),
     Wifi,
     // Relógio
@@ -160,6 +170,11 @@ impl Clock {
     /// Tempo até o temporizador acabar, mesmo com a app fechada.
     pub fn alarm(&self) -> Option<Duration> {
         self.until.map(|t| t.saturating_duration_since(Instant::now()))
+    }
+
+    /// Cronómetro ou temporizador a contar?
+    pub fn running(&self) -> bool {
+        self.since.is_some() || self.until.is_some()
     }
 
     pub fn finish(&mut self) {

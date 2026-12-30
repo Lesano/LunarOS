@@ -102,9 +102,23 @@ const TOGGLES: [(&str, &str); 6] = [
 /// O modem ainda não faz chamadas nem dados: o botão fica apagado
 const MOBILE: usize = 1;
 const TORCH: usize = 3;
+/// O cursor desaparece ao fim deste tempo parado
+const CURSOR_STAY: Duration = Duration::from_secs(4);
+/// Lugares em settings::GESTURES
+const SIDE: u8 = 1;
+const HOLD: u8 = 2;
+const CIRCLE: u8 = 3;
+/// Segundos a pressionar para desbloquear
+const HOLD_TIME: f32 = 0.6;
+/// Ecrã apagado há este tempo: o telemóvel dorme. E, a dormir, de quanto em
+/// quanto tempo acorda para ver a bateria
+const NAP: Duration = Duration::from_secs(20);
+const NAP_CHECK: u64 = 1800;
 /// O ecrã escurece este tempo antes de se apagar sozinho
 const DIM: Duration = Duration::from_secs(4);
 const BLUETOOTH: usize = 2;
+/// Com um aparelho ligado, o símbolo ganha um ponto de cada lado
+const BT_LINKED: &str = "M7 7.500l10 9L12 21V3l5 4.500-10 9M3.500 12v.1M20.500 12v.1";
 const QUIET: usize = 4;
 const PLANE: usize = 5;
 
@@ -246,6 +260,8 @@ enum Hit {
     App(Act),
     /// Tecla do PIN no ecrã de bloqueio
     Pad(char),
+    /// Quadro do desenho, no bloqueio ou nas Definições
+    Trace,
     Recent(recents::Zone),
     /// 0 brilho, 1 volume
     Slider(usize),
@@ -392,6 +408,11 @@ fn dim(dst: &mut [u8], keep: f32) {
     dst.iter_mut().for_each(|d| *d = ((*d as u32 * k) >> 8) as u8);
 }
 
+/// Hora no relógio dos eventos do kernel.
+fn clock_now() -> Duration {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default()
+}
+
 /// Põe `src` (com transparência) por cima de `dst`; `alpha` vai de 0 a 256.
 fn blend(dst: &mut [u8], src: &[u8], k: u16) {
     if k >= 256 {
@@ -447,6 +468,8 @@ struct Look {
     /// Wi-Fi que o início mostra: ligado, rede e força
     net: (bool, Option<String>, i32),
     bars: i32,
+    /// Brilho do símbolo do Bluetooth
+    blink: f32,
     charge: Spring,
     /// Botões das definições rápidas: ligado, e o salto do ícone ao tocar
     on: [Spring; 6],
@@ -463,6 +486,7 @@ impl Look {
             level: Spring::new(170.0, 0.0),
             net: Default::default(),
             bars: 0,
+            blink: 1.0,
             charge: Spring::new(260.0, 0.35),
             on: std::array::from_fn(|_| Spring::new(300.0, 0.25)),
             pop: std::array::from_fn(|_| Spring::new(420.0, 0.62).at(1.0)),
@@ -532,6 +556,17 @@ struct Ui {
     lock_at: Option<Instant>,
     /// O ecrã está a fechar-se sozinho, e não pelo botão
     drowsy: bool,
+    /// Quando pode dormir de vez, com o ecrã apagado
+    nap_at: Instant,
+    /// Dormiu desde a última vez que se acendeu
+    napped: bool,
+    /// Círculo que segue o dedo no bloqueio: centro, raio e opacidade
+    ring: Option<(f32, f32, f32, f32)>,
+    /// Lado para onde o bloqueio sai; 0 é para cima
+    side: f32,
+    /// Cursor do rato ou do comando, se foi usado há pouco
+    cursor: Option<((f32, f32), Instant)>,
+    last_tap: Option<(Instant, (f32, f32))>,
     pad_zones: apps::Zones,
     pin: pin::Pad,
     pin_wait: Option<u64>,
@@ -625,6 +660,12 @@ impl Ui {
             dimmed: false,
             lock_at: None,
             drowsy: false,
+            nap_at: Instant::now(),
+            napped: false,
+            ring: None,
+            side: 0.0,
+            cursor: None,
+            last_tap: None,
             pad_zones: Vec::new(),
             pin: pin::Pad::default(),
             pin_wait: None,
@@ -721,7 +762,10 @@ impl Ui {
             t.to = if i == 0 { st.on } else { self.on[i] } as u8 as f32;
         }
         let dt = std::mem::replace(&mut look.last, Instant::now()).elapsed().as_secs_f32().min(0.05);
-        let (mut bar, mut tiles) = (joining, false);
+        let linking = self.bt.joining();
+        // O Bluetooth pisca enquanto liga; ligado, fica fixo
+        look.blink = if linking { 0.5 + 0.5 * (look.born.elapsed().as_secs_f32() * 6.0).cos() } else { 1.0 };
+        let (mut bar, mut tiles) = (joining || linking, false);
         for s in [&mut look.there, &mut look.level, &mut look.charge] {
             bar |= !s.still();
             s.step(dt);
@@ -759,7 +803,15 @@ impl Ui {
         }
         if wifi > 1.0 && self.prefs.bar_wifi {
             wifi::draw_icon(c, x - 8.5 - wifi / 2.0, 21.5 - wifi / 2.0, wifi, look.level.x, ink, 0x45464e);
+            // Geração do Wi-Fi, no canto livre por baixo dos arcos
+            if let Some(e) = self.wifi.status.era().filter(|_| wifi > 15.0) {
+                c.text(&e.to_string(), x - 8.5 + wifi / 2.0 + 0.5, 27.0, 1.0, 8.0, Bold, 0.0, ink);
+            }
         }
+    }
+
+    fn toggle_icon(&self, i: usize) -> &'static str {
+        if i == BLUETOOTH && self.bt.connected().is_some() { BT_LINKED } else { TOGGLES[i].1 }
     }
 
     /// O que está ligado e convém lembrar, à esquerda do recorte da câmera.
@@ -771,7 +823,9 @@ impl Ui {
         for i in NOTICES {
             let k = self.look.on[i].x.clamp(0.0, 1.3);
             if k > 0.05 {
-                c.icon(TOGGLES[i].1, x + 7.0 - 7.0 * k, 22.0 - 7.0 * k, 14.0 * k, self.prefs.bar_ink());
+                let (icon, ink) = (self.toggle_icon(i), self.prefs.bar_ink());
+                let ink = if i == BLUETOOTH { mix(0x26272d, ink, self.look.blink) } else { ink };
+                c.icon(icon, x + 7.0 - 7.0 * k, 22.0 - 7.0 * k, 14.0 * k, ink);
                 x += 18.0 * k.min(1.0);
             }
         }
@@ -920,7 +974,7 @@ impl Ui {
             NOTES => self.notes.draw(&mut v),
             CALENDAR => self.calendar.draw(&mut v),
             CALC => self.calc.draw(&mut v),
-            BT => self.bt.draw(&mut v),
+            BT => self.bt.draw(&mut v, self.prefs.keys),
             SETTINGS => self.prefs_app.draw(&mut v, &self.prefs, self.battery),
             app => {
                 apps::title(&mut v, APPS[app].0);
@@ -957,7 +1011,12 @@ impl Ui {
         let mut c = Canvas::new(self.w, self.hpx, self.s, &self.fonts);
         self.pad_zones.clear();
         let y = self.h / 2.0 - 170.0;
-        c.text("Escreve o PIN", 195.0, y - 56.0, 0.5, 20.0, SemiBold, 0.0, FG);
+        let title = match self.pin.kind {
+            pin::KNOCK => "Toca o teu código",
+            pin::PATTERN => "Faz o teu desenho",
+            _ => "Escreve o PIN",
+        };
+        c.text(title, 195.0, y - 56.0, 0.5, 20.0, SemiBold, 0.0, FG);
         let mut v = apps::View { c: &mut c, zones: &mut self.pad_zones, h: self.h };
         self.pin.draw(&mut v, y);
         c.pm
@@ -982,7 +1041,7 @@ impl Ui {
             c.icon(icon, x + w / 2.0 - 9.5, y + h / 2.0 - 9.5, 19.0, FG);
         }
 
-        for (i, (name, icon)) in TOGGLES.iter().enumerate() {
+        for (i, (name, _)) in TOGGLES.iter().enumerate() {
             let (x, y, w) = Self::toggle(i);
             let on = if i == 0 { self.wifi.status.on } else { self.on[i] };
             let k = self.look.on[i].x;
@@ -998,17 +1057,24 @@ impl Ui {
             if i == 0 && self.wifi.status.connected().is_some() {
                 wifi::draw_icon(&mut c, ix, iy, size, self.look.level.x, fg, mix(fg, bg, 0.72));
             } else {
-                c.icon(icon, ix, iy, size, fg);
+                let fg = if i == BLUETOOTH { mix(mix(bg, fg, 0.25), fg, self.look.blink) } else { fg };
+                c.icon(self.toggle_icon(i), ix, iy, size, fg);
             }
             if small {
                 let name = ["", "Dados", "", "Lanterna", "Silêncio", "Voo"][i];
                 c.text(name, mx, y + 54.0, 0.5, 11.5, Regular, 0.0, fg);
                 continue;
             }
-            c.text(name, x + 52.0, y + 28.0, 0.0, 14.0, SemiBold, 0.0, fg);
+            let title = match self.wifi.status.era() {
+                Some(e) if i == 0 => format!("{name} {e}"),
+                _ => name.to_string(),
+            };
+            c.text(&title, x + 52.0, y + 28.0, 0.0, 14.0, SemiBold, 0.0, fg);
             // O Wi-Fi abre a lista de redes; por baixo, a rede em uso
             let state = match (i, on) {
                 (0, true) => self.wifi.status.connected().unwrap_or("Escolher rede"),
+                (BLUETOOTH, true) if self.bt.joining() => "A ligar…",
+                (BLUETOOTH, true) => self.bt.connected().unwrap_or("Ligado"),
                 (_, true) => "Ligado",
                 _ => "Desligado",
             };
@@ -1076,7 +1142,7 @@ impl Ui {
         let mut c = Canvas::new(self.w, self.hpx, self.s, &self.fonts);
         c.wall(self.prefs.wall_lock);
         face::draw(&mut c, self.h, &self.prefs, &self.clock);
-        c.text("Desliza para cima para desbloquear", 195.0, self.h - 44.0, 0.5, 13.0, Regular, 0.0, MUTED);
+        c.text(settings::GESTURES[self.prefs.gesture as usize].2, 195.0, self.h - 44.0, 0.5, 13.0, Regular, 0.0, MUTED);
         c.pm
     }
 
@@ -1187,6 +1253,11 @@ impl Ui {
         if self.off {
             return dst.fill(0);
         }
+        self.paint_screen(y, dst);
+        self.cursor_row(y, dst);
+    }
+
+    fn paint_screen(&self, y: usize, dst: &mut [u8]) {
         if self.closing.is_some() {
             let k = self.night;
             // Depressa até à largura do ecrã, mais devagar até ao ponto final
@@ -1304,6 +1375,7 @@ impl Ui {
     fn lock_row(&self, y: usize, dst: &mut [u8]) {
         let at = y * dst.len()..(y + 1) * dst.len();
         dst.copy_from_slice(&self.lock_l.as_ref().expect("camada por preparar").data()[at.clone()]);
+        self.ring_row(y, dst);
         if self.pad.pos > 0.0 {
             // Primeiro o fundo desfoca-se e leva o relógio, depois sobem as teclas
             let p = self.pad.pos;
@@ -1351,6 +1423,14 @@ impl Ui {
         }
 
         let k = ((1.0 - (1.0 - p) * 2.0).clamp(0.0, 1.0) * 256.0) as u32;
+        if k > 0 && self.side != 0.0 {
+            // Para o lado, o bloqueio sai pela borda para onde o dedo vai
+            self.lock_row(y, &mut src);
+            let by = (((1.0 - p) * self.w as f32) as usize).min(self.w) * 4;
+            let n = dst.len() - by;
+            let (to, from) = if self.side > 0.0 { (by, 0) } else { (0, by) };
+            return blend(&mut dst[to..to + n], &src[from..from + n], k as u16);
+        }
         let from = y + ((1.0 - p) * self.hpx as f32) as usize;
         if k > 0 {
             if from < self.hpx { self.lock_row(from, &mut src) } else { clear(&mut src) }
@@ -1440,6 +1520,7 @@ impl Ui {
         if self.lock.open {
             return match zone(&self.pad_zones) {
                 Some(Act::Digit(d)) if self.pad.open => Hit::Pad(d),
+                Some(Act::Trace) if self.pad.open => Hit::Trace,
                 _ => Hit::Lock,
             };
         }
@@ -1464,7 +1545,10 @@ impl Ui {
             return self.term.hit(p).map_or(Hit::Nothing, Hit::Term);
         }
         if self.win.open && self.app != WIFI {
-            return zone(&self.zones).map_or(Hit::Nothing, Hit::App);
+            return match zone(&self.zones) {
+                Some(Act::Trace) => Hit::Trace,
+                z => z.map_or(Hit::Nothing, Hit::App),
+            };
         }
         if self.win.open {
             let key = (self.app == WIFI).then(|| self.wifi.hit(p, self.h)).flatten();
@@ -1553,6 +1637,12 @@ impl Ui {
             }
             BT => match a {
                 Act::Back => self.leave_page(),
+                Act::BtDevice(i) => self.bt.tap(i as usize),
+                Act::Layout(k) => {
+                    self.prefs.keys = k;
+                    self.prefs.save();
+                }
+                Act::BtForget(i) => self.bt.forget(i as usize),
                 _ => self.toggle_bt(),
             },
             SETTINGS => {
@@ -1569,10 +1659,158 @@ impl Ui {
     /// Tecla do PIN no bloqueio.
     fn unlock_key(&mut self, d: char) {
         self.pad_l = None;
-        if let (pin::Entry::Done(p), Some(h)) = (self.pin.press(d), &self.prefs.pin) {
-            if self.pin.check(h, &p) {
-                self.pin.clear();
-                self.lock.go(false);
+        if let pin::Entry::Done(code) = self.pin.press(d) {
+            self.try_code(&code);
+        }
+    }
+
+    fn try_code(&mut self, code: &str) {
+        let Some(h) = &self.prefs.pin else { return };
+        if self.pin.check(h, code) {
+            self.pin.clear();
+            self.side = 0.0;
+            self.lock.go(false);
+        } else {
+            self.vibrate(60);
+        }
+    }
+
+    /// Dedo no quadro do desenho; `None` é o dedo a levantar.
+    fn trace(&mut self, p: Option<(f32, f32)>) {
+        if self.lock.open {
+            self.pad_l = None;
+            match p {
+                Some(p) => self.pin.trace(p, self.h / 2.0 - 170.0),
+                None => {
+                    if let pin::Entry::Done(code) = self.pin.lift() {
+                        self.try_code(&code);
+                    }
+                }
+            }
+            return;
+        }
+        self.win_l = None;
+        if self.prefs_app.trace(p, self.h, &mut self.prefs) {
+            self.prefs.save();
+            self.forget_all();
+        }
+    }
+
+    /// Prepara o teclado do código, já com a ordem em que vai aparecer.
+    fn ready_pad(&mut self) {
+        (self.pin.kind, self.pin.taps) = (self.prefs.code, self.prefs.taps);
+        (self.pin.shuffle, self.pin.hide) = (self.prefs.shuffle, self.prefs.hide);
+        self.pin.clear();
+        self.pad_l = None;
+    }
+
+    /// O gesto do bloqueio está feito: pede o código ou abre.
+    fn unlock(&mut self) {
+        self.ring = None;
+        if self.prefs.pin.is_some() {
+            self.pad.go(true);
+        } else {
+            self.lock.go(false);
+        }
+    }
+
+    /// Dedo parado no bloqueio, a encher o círculo?
+    fn holding(&self) -> bool {
+        self.prefs.gesture == HOLD && self.lock.open && !self.pad.open && self.loaded
+            && self.press.as_ref().is_some_and(|p| p.hit == Hit::Lock)
+    }
+
+    /// Dedo a arrastar no bloqueio.
+    fn drag_lock(&mut self, start: (f32, f32), dx: f32, dy: f32) {
+        let done = match self.prefs.gesture {
+            0 => {
+                self.side = 0.0;
+                -dy / self.h
+            }
+            SIDE => {
+                self.side = if self.prefs.pin.is_some() { 0.0 } else { dx.signum() };
+                dx.abs() / 390.0
+            }
+            CIRCLE => {
+                let r = dx.hypot(dy);
+                self.ring = Some((start.0, start.1, r.max(1.0), (r / 60.0).min(1.0)));
+                return;
+            }
+            _ => return,
+        };
+        if self.prefs.pin.is_some() {
+            // Com código, por trás do bloqueio só aparece o teclado
+            self.pad.drag(done * if self.prefs.gesture == SIDE { 1.8 } else { self.h / 300.0 });
+        } else {
+            self.lock.drag(1.0 - done);
+        }
+    }
+
+    /// Dedo levantado no bloqueio.
+    fn drop_lock(&mut self, p: &Press, dx: f32, dy: f32, tap: bool) {
+        if self.pad.open {
+            return self.pad.go(dy < 60.0);
+        }
+        self.ring = None;
+        let done = match self.prefs.gesture {
+            0 => dy < -60.0,
+            SIDE => dx.abs() > 70.0,
+            CIRCLE => dx.hypot(dy) > 90.0,
+            HOLD => false,
+            _ => {
+                let near = |t: &(Instant, (f32, f32))| t.0.elapsed() < Duration::from_millis(450) && (t.1.0 - p.at.0).hypot(t.1.1 - p.at.1) < 70.0;
+                let twice = tap && self.last_tap.as_ref().is_some_and(near);
+                self.last_tap = (tap && !twice).then(|| (Instant::now(), p.at));
+                twice
+            }
+        };
+        if done {
+            self.unlock();
+        } else if self.prefs.pin.is_some() {
+            self.pad.go(false);
+        } else if self.lock.pos < 1.0 {
+            self.lock.go(true);
+        }
+    }
+
+    /// Avança o círculo de pressionar; cheio, desbloqueia.
+    fn check_hold(&mut self) -> bool {
+        if !self.holding() {
+            return false;
+        }
+        let p = self.press.as_ref().expect("holding");
+        let (x, y) = p.start;
+        if (p.at.0 - x).hypot(p.at.1 - y) > 40.0 {
+            self.ring = None;
+            return true;
+        }
+        let k = p.since.elapsed().as_secs_f32() / HOLD_TIME;
+        self.ring = Some((x, y, 34.0 + 90.0 * k.min(1.0).powi(2), (k * 4.0).min(1.0)));
+        if k >= 1.0 {
+            self.press = None;
+            self.vibrate(25);
+            self.unlock();
+        }
+        true
+    }
+
+    fn ring_row(&self, y: usize, dst: &mut [u8]) {
+        let Some((cx, cy, r, alpha)) = self.ring else { return };
+        let (cx, cy, r) = (cx * self.s, cy * self.s, r * self.s);
+        let dy = y as f32 + 0.5 - cy;
+        if dy.abs() > r + 3.0 * self.s {
+            return;
+        }
+        let ink = theme::map(FG).to_le_bytes();
+        let half = (r + 3.0 * self.s).max(0.0);
+        let (a, b) = ((cx - half).max(0.0) as usize, ((cx + half).max(0.0) as usize).min(self.w));
+        for x in a..b {
+            let d = (x as f32 + 0.5 - cx).hypot(dy);
+            let line = (1.5 * self.s + 0.5 - (d - r).abs()).clamp(0.0, 1.0);
+            let k = ((if d < r { line.max(0.13) } else { line }) * alpha * 256.0) as u32;
+            for c in 0..3 {
+                let o = x * 4 + c;
+                dst[o] = ((ink[c] as u32 * k + dst[o] as u32 * (256 - k)) >> 8) as u8;
             }
         }
     }
@@ -1846,8 +2084,16 @@ impl Ui {
 
     fn check_bt(&mut self) -> bool {
         let visible = self.app == BT && self.win.open && !self.off && !self.lock.open;
+        let before = self.bt.connected().map(String::from);
         if self.press.is_some() || !self.bt.refresh(visible) {
             return false;
+        }
+        let after = self.bt.connected().map(String::from);
+        match (before, after) {
+            _ if self.on[QUIET] => {}
+            (a, Some(n)) if a.as_ref() != Some(&n) => self.announce(self.bt.connected_icon(), &n, Kind::Switch(true)),
+            (Some(n), None) if self.bt.on => self.announce(TOGGLES[BLUETOOTH].1, &n, Kind::Switch(false)),
+            _ => {}
         }
         self.on[BLUETOOTH] = self.bt.on;
         (self.qs_l, self.bars) = (None, None);
@@ -1898,6 +2144,131 @@ impl Ui {
         self.app == WIFI && self.win.open && !self.off && !self.lock.open
     }
 
+    /// Tecla de um teclado externo, para o que estiver à vista.
+    fn typed(&mut self, k: input::Typed) {
+        use input::Typed::*;
+        use keyboard::Key;
+        let time = Duration::ZERO;
+        if self.lock.open {
+            let digits = self.pad.open && self.pin.kind <= pin::PIN6;
+            match k {
+                Char(c) if digits && c.is_ascii_digit() => self.unlock_key(c),
+                Delete if digits => self.unlock_key('<'),
+                Enter if digits => self.unlock_key('k'),
+                Esc => self.pad.go(false),
+                Enter | Char(' ') if !self.pad.open && self.loaded => {
+                    self.ready_pad();
+                    self.unlock();
+                }
+                _ => {}
+            }
+            return;
+        }
+        if self.menu.open || self.qs.open {
+            if k == Esc {
+                self.menu.go(false);
+                self.qs.go(false);
+            }
+            return;
+        }
+        let key = match k {
+            Char(c) => Key::Char(c),
+            Ctrl(c) if self.win.open && self.app == TERMINAL => {
+                self.term.key(Key::Ctrl, time);
+                Key::Char(c)
+            }
+            Ctrl(_) => return,
+            Enter => Key::Enter,
+            Delete => Key::Delete,
+            Tab => Key::Tab,
+            Esc => Key::Esc,
+            Up => Key::Up,
+            Down => Key::Down,
+            Left => Key::Left,
+            Right => Key::Right,
+        };
+        if self.win.open && self.app == TERMINAL {
+            return self.term.key(key, time);
+        }
+        if key == Key::Esc || !self.win.open {
+            return if k == Esc { self.go_back(time) };
+        }
+        match (self.app, key) {
+            (WIFI, k @ (Key::Char(_) | Key::Delete | Key::Enter)) if !self.wifi.top() => self.wifi_key(wifi::Key::Board(k), time),
+            (NOTES | CALENDAR, k @ (Key::Char(_) | Key::Delete | Key::Enter)) => self.app_act(Act::Key(k), time, (0.0, 0.0)),
+            (CALC, k) => {
+                let c = match k {
+                    Key::Char(c @ ('0'..='9' | '+' | ',' | '%')) => c,
+                    Key::Char('.') => ',',
+                    Key::Char('-') => '−',
+                    Key::Char('*') => '×',
+                    Key::Char('/') => '÷',
+                    Key::Char('=') | Key::Enter => '=',
+                    Key::Delete => '<',
+                    _ => return,
+                };
+                self.app_act(Act::Calc(c), time, (0.0, 0.0));
+            }
+            (SETTINGS, k) => {
+                let c = match k {
+                    Key::Char(c @ '0'..='9') => c,
+                    Key::Delete => '<',
+                    Key::Enter => 'k',
+                    _ => return,
+                };
+                // Só se houver um teclado de números à vista
+                if self.zones.iter().any(|z| z.1 == Act::Digit(c)) {
+                    self.app_act(Act::Digit(c), time, (0.0, 0.0));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn go_home(&mut self) {
+        if self.lock.open {
+            return;
+        }
+        self.shoot();
+        self.qs.go(false);
+        self.menu.go(false);
+        self.rec.go(false);
+        self.drawer.go(false);
+        if self.win.open {
+            self.drawer.drag(0.0);
+            self.win.close(self.home_rect());
+        }
+    }
+
+    fn point(&mut self, dx: f32, dy: f32) {
+        let (x, y) = self.cursor.map_or((195.0, self.h / 2.0), |c| c.0);
+        self.cursor = Some((((x + dx).clamp(0.0, 389.0), (y + dy).clamp(0.0, self.h - 1.0)), Instant::now()));
+    }
+
+    /// Quanto falta para o cursor desaparecer.
+    fn cursor_left(&self) -> Option<Duration> {
+        self.cursor.filter(|_| !self.off).map(|c| CURSOR_STAY.saturating_sub(c.1.elapsed()))
+    }
+
+    /// Seta do rato: um triângulo claro com contorno escuro.
+    fn cursor_row(&self, y: usize, dst: &mut [u8]) {
+        let Some(((cx, cy), _)) = self.cursor else { return };
+        let (cx, cy) = (cx * self.s, cy * self.s);
+        let v = (y as f32 + 0.5 - cy) / self.s;
+        if !(-1.5..21.5).contains(&v) {
+            return;
+        }
+        // Lado esquerdo a direito; o direito abre até 14 e fecha para a base
+        let edge = |v: f32| if v < 14.0 { v * 0.86 } else { 12.0 - (v - 14.0) * 1.9 };
+        let outer = ((edge(v + 1.5).max(edge(v - 1.5)) + 1.5) * self.s, -1.5 * self.s);
+        let inner = if (0.6..19.0).contains(&v) { edge(v) * self.s } else { -1.0 };
+        let (a, b) = ((cx + outer.1).max(0.0) as usize, ((cx + outer.0).max(0.0) as usize).min(self.w));
+        for x in a..b {
+            let u = x as f32 + 0.5 - cx;
+            dst[x * 4..x * 4 + 3].fill(if u >= 0.0 && u < inner { 0xf4 } else { 0x10 });
+        }
+    }
+
     fn slide(&mut self, which: usize, x: f32) {
         let level = ((x - 42.0) / 306.0).clamp(0.0, 1.0);
         self.qs_l = None;
@@ -1946,9 +2317,32 @@ impl Ui {
         (self.off, self.dimmed, self.drowsy) = (false, false, false);
         (self.lit, self.active) = (Some(Instant::now()), Instant::now());
         self.light.set(Some(self.bright));
+        if std::mem::take(&mut self.napped) {
+            wifi::send("wake");
+        }
         if self.lock_at.take().is_some_and(|t| Instant::now() >= t) {
             self.lock_now();
         }
+    }
+
+    /// Quanto falta para dormir. Só com o ecrã apagado, fora do cabo e sem nada
+    /// a contar ou a correr.
+    fn nap_left(&self) -> Option<Duration> {
+        let quiet = self.off && self.splash.is_none() && self.press.is_none() && self.power.is_none();
+        let idle = quiet && !self.clock_app.running() && !self.wifi.status.joining() && !self.bt.joining() && !self.term.busy();
+        (idle && self.battery.is_some_and(|b| !b.1) && hw::plugged() == Some(false))
+            .then(|| self.nap_at.saturating_duration_since(Instant::now()))
+    }
+
+    /// Suspende o telemóvel até ao botão, ao cabo ou ao alarme.
+    fn nap(&mut self) {
+        let slept = hw::suspend(NAP_CHECK);
+        // Os Instant não contam o tempo a dormir
+        self.lock_at = self.lock_at.map(|t| t.checked_sub(slept).unwrap_or_else(Instant::now));
+        let ok = slept > Duration::from_secs(1);
+        self.napped |= ok;
+        // Tempo para ler a bateria e receber o botão; se falhou, insiste menos
+        self.nap_at = Instant::now() + Duration::from_secs(if ok { 5 } else { 30 });
     }
 
     fn lock_now(&mut self) {
@@ -1997,6 +2391,8 @@ impl Ui {
     fn turn_off(&mut self) {
         (self.closing, self.lit) = (None, None);
         self.off = true;
+        self.nap_at = Instant::now() + NAP;
+        (self.ring, self.side) = (None, 0.0);
         self.press = None;
         self.repeat = None;
         self.light.set(None);
@@ -2040,6 +2436,21 @@ impl Ui {
 
     fn event(&mut self, t: Event) {
         self.active = Instant::now();
+        let t = match t {
+            // Com o ecrã apagado, uma tecla ou um clique acende-o
+            Event::Key(_) | Event::Click(true, _) if self.off => return self.wake(),
+            Event::Click(down, time) => {
+                self.point(0.0, 0.0);
+                let ((x, y), _) = self.cursor.expect("acabado de pôr");
+                if down { Event::Down(x / 390.0, y / self.h, time) } else { Event::Up(time) }
+            }
+            Event::Pointer(dx, dy) if !self.off => {
+                self.point(dx, dy);
+                let Some(((x, y), _)) = self.cursor.filter(|_| self.press.is_some()) else { return };
+                Event::Move(x / 390.0, y / self.h, clock_now())
+            }
+            t => t,
+        };
         if self.closing.is_some() && self.drowsy {
             // Ia apagar-se sozinho e afinal há alguém: volta atrás
             self.closing = None;
@@ -2052,6 +2463,14 @@ impl Ui {
                 }
             }
             _ if self.off || self.splash.is_some() || self.closing.is_some() => {}
+            Event::Key(k) => self.typed(k),
+            Event::Back if !self.lock.open => self.go_back(Duration::ZERO),
+            Event::Home => self.go_home(),
+            Event::Wheel(n) if self.win.open && self.app == TERMINAL => {
+                self.term.grab();
+                self.term.drag(n * 54.0);
+            }
+            Event::Pointer(..) | Event::Click(..) | Event::Wheel(_) | Event::Back => {}
             Event::Volume(up, down) => {
                 self.volume_key = down.then(|| (up, Instant::now() + Duration::from_millis(450)));
                 if down {
@@ -2071,6 +2490,10 @@ impl Ui {
                     self.drawer.drag(0.0);
                 }
                 match hit {
+                    Hit::Trace => self.trace(Some(p)),
+                    Hit::Lock if !self.pad.open => {
+                        self.ready_pad();
+                    }
                     Hit::Slot(i) if self.edit.is_none() => self.preload(self.slots[i]),
                     Hit::DrawerApp(i) => self.preload(i),
                     Hit::Term(terminal::Zone::Text) => self.term.grab(),
@@ -2105,7 +2528,7 @@ impl Ui {
                     _ => None,
                 };
                 if let Some(left) = side.filter(|_| (self.win.open || self.drawer.open) && !self.rec.open && !press.long) {
-                    let free = !matches!(press.hit, Hit::Lock | Hit::Pill | Hit::StatusBar | Hit::Edge(_)) && !self.qs.open && !self.menu.open;
+                    let free = !matches!(press.hit, Hit::Lock | Hit::Trace | Hit::Pill | Hit::StatusBar | Hit::Edge(_)) && !self.qs.open && !self.menu.open;
                     let inward = if left { dx } else { -dx };
                     if free && inward > 12.0 && inward > dy.abs() * 1.3 {
                         press.hit = Hit::Edge(left);
@@ -2114,10 +2537,12 @@ impl Ui {
                 }
                 let hit = press.hit;
                 match hit {
-                    // Com PIN, por trás do bloqueio só aparecem os números
                     Hit::Lock if self.pad.open || !self.loaded => {}
-                    Hit::Lock if self.prefs.pin.is_some() => self.pad.drag(-dy / 300.0),
-                    Hit::Lock => self.lock.drag(1.0 + dy / self.h),
+                    Hit::Lock => {
+                        let start = press.start;
+                        self.drag_lock(start, dx, dy);
+                    }
+                    Hit::Trace => self.trace(Some(p)),
                     Hit::StatusBar => self.qs.drag(dy / QS_H),
                     Hit::QsBar => self.qs.drag(1.0 + dy / QS_H),
                     Hit::DrawerBar => {
@@ -2187,15 +2612,11 @@ impl Ui {
                 }
             }
             Hit::Lock if !self.loaded => {}
-            Hit::Lock if self.prefs.pin.is_some() => {
-                let show = if self.pad.open { dy < 60.0 } else { dy < -60.0 };
-                if show && !self.pad.open {
-                    self.pin.clear();
-                    self.pad_l = None;
-                }
-                self.pad.go(show);
+            Hit::Lock => {
+                let dx = p.at.0 - p.start.0;
+                self.drop_lock(&p, dx, dy, tap);
             }
-            Hit::Lock => self.lock.go(dy > -60.0),
+            Hit::Trace => self.trace(None),
             Hit::Slider(_) => {
                 self.prefs.bright = self.bright;
                 self.prefs.save();
@@ -2414,6 +2835,16 @@ impl Ui {
         }
         // Mais um quadro depois de acabar, para ficar tudo como deve ser
         self.check_idle();
+        let gone = self.cursor_left() == Some(Duration::ZERO) && self.press.is_none();
+        if gone {
+            self.cursor = None;
+        }
+        let ring = self.check_hold();
+        let glow = [self.pin.fade(), self.prefs_app.glow()].contains(&Some(Duration::ZERO));
+        if glow {
+            self.pin.faded();
+            (self.pad_l, self.win_l) = (None, None);
+        }
         let night = self.closing.is_some() || self.lit.is_some();
         self.lit = self.lit.filter(|t| t.elapsed().as_secs_f32() < WAKE);
         if let Some(c) = &mut self.closing {
@@ -2482,7 +2913,7 @@ impl Ui {
             self.rec.go(false);
             self.rec.drag(0.0);
         }
-        !self.off && (night || typed || icons || splash || a || b || c || d || minute || self.home_l.is_none() && self.lock.pos < 1.0)
+        !self.off && (ring || glow || gone || night || typed || icons || splash || a || b || c || d || minute || self.home_l.is_none() && self.lock.pos < 1.0)
     }
 
     /// Tempo até a barra de gestos se esconder; None fora das apps.
@@ -2509,7 +2940,7 @@ impl Ui {
     }
 
     fn animating(&self) -> bool {
-        self.pad.anim.is_some() || self.pill.anim.is_some() || self.splash.is_some() || self.closing.is_some() || self.lit.is_some() || self.drawer.anim.is_some() || self.win.anim.is_some() || self.qs.anim.is_some() || self.lock.anim.is_some() || self.menu.anim.is_some()
+        self.holding() || self.pad.anim.is_some() || self.pill.anim.is_some() || self.splash.is_some() || self.closing.is_some() || self.lit.is_some() || self.drawer.anim.is_some() || self.win.anim.is_some() || self.qs.anim.is_some() || self.lock.anim.is_some() || self.menu.anim.is_some()
             || self.rec.anim.is_some() || self.recents.moving() || self.look.moving || self.island.moving() || !self.back.out.still()
     }
 }
@@ -2612,7 +3043,7 @@ fn main() {
                 eprintln!("[ui] captura: {e}");
             }
         }
-        let wait = if ui.animating() || demo > 0 {
+        let wait = if ui.animating() || demo > 0 || input.steering() {
             FRAME.saturating_sub(started.elapsed())
         } else if ui.press.is_none() && ui.prepare_ahead() {
             stats.finish();
@@ -2625,11 +3056,15 @@ fn main() {
             let w = ui.power.map_or(w, |(at, _)| w.min(POWER_HOLD.saturating_sub(at.elapsed())));
             let w = ui.repeat.map_or(w, |(_, at)| w.min(at.saturating_duration_since(Instant::now())));
             let keys = ui.volume_key.map(|(_, at)| at.saturating_duration_since(Instant::now()));
-            [ui.long_press_left(), ui.idle_left().map(|l| if l > DIM { l - DIM } else { l }), ui.rest_left(), ui.island.left(), keys, ui.clock_left(), ui.clock_app.alarm(), ui.pill_left().filter(|l| !l.is_zero())].into_iter().flatten().fold(w, Duration::min)
+            [ui.long_press_left(), ui.nap_left(), ui.cursor_left().filter(|_| ui.press.is_none()), ui.pin.fade(), ui.prefs_app.glow(), ui.idle_left().map(|l| if l > DIM { l - DIM } else { l }), ui.rest_left(), ui.island.left(), keys, ui.clock_left(), ui.clock_app.alarm(), ui.pill_left().filter(|l| !l.is_zero())].into_iter().flatten().fold(w, Duration::min)
         };
+        if ui.nap_left() == Some(Duration::ZERO) {
+            ui.nap();
+        }
         let mut fds = input.fds();
         fds.extend(ui.term.fd());
         unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, wait.as_micros().div_ceil(1000) as i32) };
+        input.layout = ui.prefs.keys;
         let events = input.read();
         redraw = !events.is_empty();
         for e in events {

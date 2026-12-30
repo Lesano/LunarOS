@@ -18,8 +18,10 @@ try:
     expect("desbloqueia", home)
     tap(238, dock + 6); time.sleep(2)
     tap(195, 518); expect("página do ecrã e bloqueio", page, "90-ecra")
-    tap(195, 394); time.sleep(1.5)
+    tap(195, 402); time.sleep(1.5)
+    tap(195, 153); time.sleep(1.5)  # PIN livre
     code(190); time.sleep(1.5); code(190); time.sleep(1.5)
+    tap(28, 88); time.sleep(1)
     tap(65, 189); time.sleep(0.5)
     tap(195, 289); expect("guarda o PIN", page)
     expect("apaga-se sozinho", dark, limit=40)

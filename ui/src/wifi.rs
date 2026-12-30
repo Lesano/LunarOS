@@ -31,6 +31,8 @@ pub struct Net {
     dbm: i32,
     secure: bool,
     saved: bool,
+    /// Wi-Fi 4, 5…; 0 quando não se sabe
+    era: u8,
 }
 
 #[derive(Clone, PartialEq, Default, Debug)]
@@ -49,11 +51,12 @@ impl Status {
         let &[on, phase, ssid, note] = f.as_slice() else { return None };
         let mut nets: Vec<Net> = lines
             .filter_map(|l| {
-                let mut f = l.splitn(4, '\t');
+                let mut f = l.splitn(5, '\t');
                 Some(Net {
                     dbm: f.next()?.parse().ok()?,
                     secure: f.next()? == "1",
                     saved: f.next()? == "1",
+                    era: f.next()?.parse().ok()?,
                     ssid: f.next()?.to_string(),
                 })
             })
@@ -74,6 +77,12 @@ impl Status {
         let d = self.nets.iter().find(|n| n.ssid == name)?.dbm;
         let (low, high) = (level(d - 2), level(d + 2));
         Some(if (low..=high).contains(&now) { now } else { level(d) })
+    }
+
+    /// Geração da ligação em uso: 4, 5…
+    pub fn era(&self) -> Option<u8> {
+        let name = self.connected()?;
+        self.nets.iter().find(|n| n.ssid == name).map(|n| n.era).filter(|&e| e > 0)
     }
 
     /// Nome da rede, se houver ligação.
@@ -119,7 +128,7 @@ impl Default for Page {
     }
 }
 
-fn send(msg: &str) {
+pub fn send(msg: &str) {
     let r = UnixDatagram::unbound().and_then(|s| s.send_to(msg.as_bytes(), "/run/wifi.sock"));
     if let Err(e) = r {
         eprintln!("[ui] Wi-Fi: {e}");
@@ -232,17 +241,24 @@ impl Page {
             let active = mine && st.phase == "ligado";
             let (fg, sub) = if active { (BG, 0x4a4840) } else { (FG, MUTED) };
             c.rect(16.0, y, 358.0, ROW_H - 8.0, 20.0, if active { FG } else { SURFACE });
-            let line = if mine && !st.note.is_empty() {
-                Some(st.note.as_str())
+            let state = if mine && !st.note.is_empty() {
+                st.note.as_str()
             } else if n.saved {
-                Some("Guardada")
+                "Guardada"
             } else {
-                None
+                ""
+            };
+            let line = match (state, n.era) {
+                ("", 0) => None,
+                (t, 0) => Some(t.to_string()),
+                ("", e) => Some(format!("Wi-Fi {e}")),
+                (t, _) if mine && !active => Some(t.to_string()),
+                (t, e) => Some(format!("{t} · Wi-Fi {e}")),
             };
             let color = if mine && st.phase == "falhou" { ERROR } else { sub };
             let mid = y + (ROW_H - 8.0) / 2.0;
             c.text(&short(&n.ssid, 26), 34.0, if line.is_some() { mid - 9.0 } else { mid }, 0.0, 16.0, SemiBold, 0.0, fg);
-            if let Some(l) = line {
+            if let Some(l) = &line {
                 c.text(&short(l, 40), 34.0, mid + 11.0, 0.0, 12.0, Regular, 0.0, color);
             }
             // Arcos cheios conforme o sinal, os outros esbatidos

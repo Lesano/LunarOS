@@ -49,7 +49,7 @@ pub fn choice(v: &mut View, y: f32, name: &str, names: &[&str], now: u8, act: fn
 }
 
 /// Linha de botões de escolha.
-fn chips(v: &mut View, y: f32, names: &[&str], now: u8, act: fn(u8) -> Act) {
+pub fn chips(v: &mut View, y: f32, names: &[&str], now: u8, act: fn(u8) -> Act) {
     let w = (326.0 - 8.0 * (names.len() - 1) as f32) / names.len() as f32;
     for (i, name) in names.iter().enumerate() {
         let x = 32.0 + i as f32 * (w + 8.0);
@@ -282,7 +282,7 @@ mod tests {
             all.push(c.pm);
         }
         // Teclado do PIN sobre o fundo desfocado
-        for (light, wall) in [(false, 6), (false, 3), (true, 6), (true, 5)] {
+        for (light, wall, kind) in [(false, 6, 1), (false, 3, 3), (true, 6, 4), (false, 5, 4)] {
             let s2 = Settings { light, wall_lock: wall, ..base.clone() };
             s2.apply();
             let mut c = Canvas::new(w, h, s, &fonts);
@@ -290,7 +290,15 @@ mod tests {
             let mut zones = Vec::new();
             let mut v = View { c: &mut c, zones: &mut zones, h: h as f32 / s };
             v.c.text("Escreve o PIN", 195.0, v.h / 2.0 - 226.0, 0.5, 20.0, SemiBold, 0.0, FG);
-            crate::pin::Pad::default().draw(&mut v, h as f32 / s / 2.0 - 170.0);
+            let (mut pad, top) = (crate::pin::Pad::default(), h as f32 / s / 2.0 - 170.0);
+            (pad.kind, pad.shuffle) = (kind, true);
+            pad.clear();
+            if kind == crate::pin::PATTERN {
+                [(101.0, 105.0), (195.0, 199.0), (289.0, 199.0), (289.0, 293.0), (230.0, 300.0)].iter().for_each(|p| pad.trace((p.0, top + p.1), top));
+            } else {
+                "123".chars().for_each(|k| drop(pad.press(k)));
+            }
+            pad.draw(&mut v, top);
             all.push(c.pm);
         }
         while all.len() % 8 != 0 {

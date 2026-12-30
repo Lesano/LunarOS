@@ -3,7 +3,7 @@
 use crate::apps::{title, Act, View};
 use crate::draw::Weight::*;
 use crate::cat::Cat;
-use crate::pin::{Entry, Pad};
+use crate::pin::{Entry, Pad, KINDS};
 use crate::{about, battery, face, hw, look, theme, wall, widgets, BG, FG, MUTED, SURFACE};
 use std::fs;
 use std::io::Write;
@@ -44,6 +44,16 @@ pub struct Settings {
     pub labels: bool,
     pub vibrate: bool,
     pub quiet: bool,
+    /// Forma do código em `pin`, quantos toques tem, e se baralha os números
+    pub code: u8,
+    pub taps: u8,
+    pub shuffle: bool,
+    /// Não mostrar toques, números e desenho ao desbloquear
+    pub hide: bool,
+    /// Esquema do teclado externo
+    pub keys: u8,
+    /// Lugar em GESTURES
+    pub gesture: u8,
     /// Lugar em SLEEP e em LOCK
     pub sleep: u8,
     pub lock: u8,
@@ -59,7 +69,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { light: false, icon: 0, clock: 0, shape: 0, accent: 0, tiles: 0, menu: 0, wall_lock: 0, wall_home: 0, face: 0, size: 1, place: 0, battery: 0, percent: true, hour: 0, bar_wifi: true, notices: true, tint: false, labels: true, vibrate: true, quiet: false, sleep: 2, lock: 0, plane: 0, widgets: vec![], bright: 0.7, slots: [5, 6, 10, 9], pin: None }
+        Self { light: false, icon: 0, clock: 0, shape: 0, accent: 0, tiles: 0, menu: 0, wall_lock: 0, wall_home: 0, face: 0, size: 1, place: 0, battery: 0, percent: true, hour: 0, bar_wifi: true, notices: true, tint: false, labels: true, vibrate: true, quiet: false, code: 0, taps: 0, shuffle: false, hide: true, keys: 0, gesture: 0, sleep: 2, lock: 0, plane: 0, widgets: vec![], bright: 0.7, slots: [5, 6, 10, 9], pin: None }
     }
 }
 
@@ -87,6 +97,15 @@ pub fn write(path: &str, text: &str) -> std::io::Result<()> {
 fn upto(v: &str, end: u8, other: u8) -> u8 {
     v.parse().ok().filter(|&n| n < end).unwrap_or(other)
 }
+
+/// Formas de sair do bloqueio: nome, explicação e o que se lê no bloqueio.
+pub const GESTURES: [(&str, &str, &str); 5] = [
+    ("Deslizar para cima", "O relógio sobe com o dedo", "Desliza para cima para desbloquear"),
+    ("Deslizar para o lado", "Para a esquerda ou para a direita", "Desliza para o lado para desbloquear"),
+    ("Pressionar", "Segura o dedo até o círculo encher", "Mantém o dedo no ecrã para desbloquear"),
+    ("Abrir um círculo", "Arrasta para longe de onde tocaste", "Arrasta em qualquer direcção"),
+    ("Dois toques", "Toca duas vezes seguidas", "Toca duas vezes para desbloquear"),
+];
 
 /// Tempo sem tocar até o ecrã se apagar, e daí até bloquear, em segundos.
 const SLEEP: [(&str, u64); 5] = [("15 s", 15), ("30 s", 30), ("1 min", 60), ("5 min", 300), ("Nunca", 0)];
@@ -125,6 +144,12 @@ impl Settings {
                 "barra_com_cor" => s.tint = v == "1",
                 "vibrar" => s.vibrate = v != "0",
                 "silencio" => s.quiet = v == "1",
+                "codigo" => s.code = upto(v, KINDS.len() as u8, 0),
+                "toques" => s.taps = upto(v, 11, 0),
+                "baralhar" => s.shuffle = v == "1",
+                "teclado" => s.keys = v.parse().ok().filter(|&k| k < 3).unwrap_or(0),
+                "esconder" => s.hide = v == "1",
+                "gesto" => s.gesture = upto(v, GESTURES.len() as u8, 0),
                 "apagar" => s.sleep = upto(v, SLEEP.len() as u8, 2),
                 "bloquear" => s.lock = upto(v, LOCK.len() as u8, 0),
                 "voo" => s.plane = upto(v, 8, 0),
@@ -159,9 +184,10 @@ impl Settings {
             self.widgets.iter().map(u8::to_string).collect::<Vec<_>>().join(","), self.bright
         );
         t += &format!(
-            "destaque={}\nfundo_bloqueio={}\nfundo_inicio={}\nmostrador={}\ntamanho={}\nlugar={}\nhora={}\nwifi_na_barra={}\navisos={}\nbarra_com_cor={}\nfundo_icones={}\nmenu={}\nsilencio={}\nvoo={}\napagar={}\nbloquear={}\n",
+            "destaque={}\nfundo_bloqueio={}\nfundo_inicio={}\nmostrador={}\ntamanho={}\nlugar={}\nhora={}\nwifi_na_barra={}\navisos={}\nbarra_com_cor={}\nfundo_icones={}\nmenu={}\nsilencio={}\nvoo={}\napagar={}\nbloquear={}\ncodigo={}\ntoques={}\nbaralhar={}\ngesto={}\nesconder={}\nteclado={}\n",
             self.accent, self.wall_lock, self.wall_home, self.face, self.size, self.place,
-            self.hour, self.bar_wifi as u8, self.notices as u8, self.tint as u8, self.tiles, self.menu, self.quiet as u8, self.plane, self.sleep, self.lock
+            self.hour, self.bar_wifi as u8, self.notices as u8, self.tint as u8, self.tiles, self.menu, self.quiet as u8, self.plane, self.sleep, self.lock,
+            self.code, self.taps, self.shuffle as u8, self.gesture, self.hide as u8, self.keys
         );
         if let Some(p) = &self.pin {
             t += &format!("pin={p}\n");
@@ -205,8 +231,10 @@ enum Step {
     Safe,
     About,
     Cat,
-    /// Confirma o PIN actual antes de o mudar (true) ou tirar (false)
-    Check(bool),
+    Code,
+    Gesture,
+    /// Confirma o código actual antes de o trocar por outra forma ou tirar
+    Check(Option<u8>),
     New,
     Repeat(String),
 }
@@ -307,43 +335,137 @@ impl App {
                 Step::Look | Step::Battery | Step::Safe | Step::About => Step::None,
                 Step::Cat => Step::About,
                 Step::Wall | Step::Face | Step::Colors | Step::Icons | Step::Bar => Step::Look,
-                _ => Step::Safe,
+                Step::Code | Step::Gesture => Step::Safe,
+                _ => Step::Code,
             }),
-            Act::PinSet => self.go(if s.pin.is_some() { Step::Check(true) } else { Step::New }),
-            Act::PinRemove => self.go(Step::Check(false)),
+            Act::CodePage => self.go(Step::Code),
+            Act::GesturePage => self.go(Step::Gesture),
+            Act::Gesture(i) => s.gesture = i,
+            Act::Shuffle => s.shuffle = !s.shuffle,
+            Act::HideCode => s.hide = !s.hide,
+            Act::PinSet(k) => self.ask(Some(k), s),
+            Act::PinRemove => self.ask(None, s),
             Act::Digit(d) => {
-                let Entry::Done(pin) = self.pad.press(d) else { return false };
-                match self.step.clone() {
-                    Step::Check(change) => {
-                        if !s.pin.as_deref().is_some_and(|h| self.pad.check(h, &pin)) {
-                            return false;
-                        }
-                        if change {
-                            self.go(Step::New);
-                            return false;
-                        }
-                        s.pin = None;
-                        self.go(Step::Safe);
-                    }
-                    Step::New => {
-                        self.go(Step::Repeat(pin));
-                        return false;
-                    }
-                    Step::Repeat(first) => {
-                        if first != pin {
-                            self.go(Step::New);
-                            self.pad.message = "Não são iguais. Começa outra vez".into();
-                            return false;
-                        }
-                        s.pin = Some(crate::pin::hash(&pin));
-                        self.go(Step::Safe);
-                    }
-                    _ => return false,
-                }
+                let Entry::Done(code) = self.pad.press(d) else { return false };
+                return self.entered(code, s);
             }
             _ => return false,
         }
         true
+    }
+
+    /// Muda o código para outra forma, ou tira-o; primeiro confirma o actual.
+    fn ask(&mut self, new: Option<u8>, s: &Settings) {
+        if s.pin.is_some() {
+            (self.pad.kind, self.pad.taps, self.pad.shuffle, self.pad.hide) = (s.code, s.taps, s.shuffle, s.hide);
+            self.go(Step::Check(new));
+        } else if let Some(k) = new {
+            self.fresh(k);
+        }
+    }
+
+    fn fresh(&mut self, kind: u8) {
+        // A escolher um código novo é preciso ver o que se faz
+        (self.pad.kind, self.pad.taps, self.pad.shuffle, self.pad.hide) = (kind, 0, false, false);
+        self.go(Step::New);
+    }
+
+    /// Dedo no quadro do desenho; `None` é o dedo a levantar.
+    pub fn trace(&mut self, p: Option<(f32, f32)>, h: f32, s: &mut Settings) -> bool {
+        match p {
+            Some(p) => self.pad.trace(p, Self::pad_top(h)),
+            None => {
+                if let Entry::Done(code) = self.pad.lift() {
+                    return self.entered(code, s);
+                }
+            }
+        }
+        false
+    }
+
+    /// Tempo até o canto tocado se apagar; a zero, apaga-o.
+    pub fn glow(&mut self) -> Option<Duration> {
+        let left = self.pad.fade();
+        if left == Some(Duration::ZERO) {
+            self.pad.faded();
+        }
+        left
+    }
+
+    fn pad_top(h: f32) -> f32 {
+        h / 2.0 - 190.0
+    }
+
+    /// Código completo; devolve se as definições mudaram.
+    fn entered(&mut self, code: String, s: &mut Settings) -> bool {
+        match self.step.clone() {
+            Step::Check(new) => {
+                if !s.pin.as_deref().is_some_and(|h| self.pad.check(h, &code)) {
+                    return false;
+                }
+                if let Some(k) = new {
+                    self.fresh(k);
+                    return false;
+                }
+                s.pin = None;
+                self.go(Step::Code);
+                true
+            }
+            Step::New => {
+                self.go(Step::Repeat(code));
+                false
+            }
+            Step::Repeat(first) if first != code => {
+                self.go(Step::New);
+                self.pad.message = "Não são iguais. Começa outra vez".into();
+                false
+            }
+            Step::Repeat(_) => {
+                (s.code, s.taps) = (self.pad.kind, code.len() as u8);
+                s.pin = Some(crate::pin::hash(&code));
+                self.go(Step::Code);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn draw_code(v: &mut View, s: &Settings) {
+        v.back("Código");
+        let row = 66.0;
+        card(v, 120.0, row * KINDS.len() as f32);
+        for (i, (name, about)) in KINDS.iter().enumerate() {
+            let (y, on) = (120.0 + i as f32 * row, s.pin.is_some() && s.code == i as u8);
+            v.c.text(name, 34.0, y + 23.0, 0.0, 15.5, SemiBold, 0.0, FG);
+            v.c.text(about, 34.0, y + 44.0, 0.0, 12.5, Regular, 0.0, MUTED);
+            mark(v, y + row / 2.0, on);
+            v.zone([16.0, y, 358.0, row], Act::PinSet(i as u8));
+        }
+        let y = 120.0 + row * KINDS.len() as f32 + 8.0;
+        switch(v, y, "Baralhar os números", s.shuffle, Act::Shuffle);
+        switch(v, y + 68.0, "Esconder o que toco", s.hide, Act::HideCode);
+        let y = y + 68.0;
+        v.c.text("O ecrã não mostra o código que estás a pôr", 34.0, y + 76.0, 0.0, 12.5, Regular, 0.0, MUTED);
+        if s.pin.is_some() {
+            card(v, y + 98.0, 56.0);
+            v.c.text("Tirar o código", 34.0, y + 126.0, 0.0, 16.0, SemiBold, 0.0, 0xf0876a);
+            v.zone([16.0, y + 98.0, 358.0, 56.0], Act::PinRemove);
+        }
+    }
+
+    fn draw_gesture(v: &mut View, s: &Settings) {
+        v.back("Forma de desbloquear");
+        let row = 70.0;
+        card(v, 120.0, row * GESTURES.len() as f32);
+        for (i, (name, about, _)) in GESTURES.iter().enumerate() {
+            let y = 120.0 + i as f32 * row;
+            v.c.text(name, 34.0, y + 25.0, 0.0, 15.5, SemiBold, 0.0, FG);
+            v.c.text(about, 34.0, y + 46.0, 0.0, 12.5, Regular, 0.0, MUTED);
+            mark(v, y + row / 2.0, s.gesture == i as u8);
+            v.zone([16.0, y, 358.0, row], Act::Gesture(i as u8));
+        }
+        let y = 120.0 + row * GESTURES.len() as f32 + 22.0;
+        v.c.text("Com código, o gesto abre primeiro o código", 34.0, y, 0.0, 12.5, Regular, 0.0, MUTED);
     }
 
     fn draw_battery(v: &mut View, power: Option<(u8, bool)>) {
@@ -389,6 +511,8 @@ impl App {
             Step::Bar => return look::bar(v, s, power),
             Step::Battery => return Self::draw_battery(v, power),
             Step::Safe => return Self::draw_safe(v, s),
+            Step::Code => return Self::draw_code(v, s),
+            Step::Gesture => return Self::draw_gesture(v, s),
             Step::About => return about::draw(v),
             Step::Cat => {
                 if let Some(c) = &self.cat {
@@ -399,17 +523,16 @@ impl App {
             _ => {}
         }
         v.back(match self.step {
-            Step::Check(_) => "PIN actual",
-            Step::New => "Novo PIN",
-            _ => "Repete o PIN",
+            Step::Check(_) => "Código actual",
+            Step::New => KINDS[self.pad.kind as usize].0,
+            _ => "Repete",
         });
-        let y = v.h / 2.0 - 190.0;
-        self.pad.draw(v, y);
+        self.pad.draw(v, Self::pad_top(v.h));
     }
 
     fn draw_main(v: &mut View, s: &Settings, power: Option<(u8, bool)>) {
         title(v, "Definições");
-        let pin = if s.pin.is_some() { "PIN ligado" } else { "PIN desligado" };
+        let pin = if s.pin.is_some() { KINDS[s.code as usize].0 } else { "Sem código" };
         let rows = [
             ("Wi-Fi", "Redes e palavras-passe", "M2.5 9a14 14 0 0 1 19 0M5.8 12.6a9 9 0 0 1 12.4 0M9 16a4.5 4.5 0 0 1 6 0M12 19.4v.1", Act::Wifi),
             ("Bluetooth", "Aparelhos por perto", "M7 7.5l10 9L12 21V3l5 4.5-10 9", Act::Bluetooth),
@@ -439,16 +562,26 @@ impl App {
         crate::look::choice(v, 128.0, "Apagar o ecrã", &SLEEP.map(|s| s.0), s.sleep, Act::Sleep);
         crate::look::choice(v, 228.0, "Bloquear depois de se apagar", &LOCK.map(|s| s.0), s.lock, Act::LockAfter);
         v.c.text("O botão de ligar bloqueia sempre logo", 24.0, 340.0, 0.0, 13.0, Regular, 0.0, MUTED);
-        let y = 364.0;
-        let set = s.pin.is_some();
-        card(v, y, if set { 112.0 } else { 60.0 });
-        v.c.text(if set { "Mudar PIN" } else { "Definir PIN" }, 34.0, y + 30.0, 0.0, 16.0, SemiBold, 0.0, FG);
-        v.c.text(if set { "Ligado" } else { "Desligado" }, 356.0, y + 30.0, 1.0, 14.0, Regular, 0.0, MUTED);
-        v.zone([16.0, y, 358.0, 58.0], Act::PinSet);
-        if set {
-            v.c.text("Tirar o PIN", 34.0, y + 82.0, 0.0, 16.0, SemiBold, 0.0, 0xf0876a);
-            v.zone([16.0, y + 58.0, 358.0, 54.0], Act::PinRemove);
+        let code = if s.pin.is_some() { KINDS[s.code as usize].0 } else { "Nenhum" };
+        let rows = [("Código", code, Act::CodePage), ("Forma de desbloquear", GESTURES[s.gesture as usize].0, Act::GesturePage)];
+        for (i, (name, now, act)) in rows.into_iter().enumerate() {
+            let y = 364.0 + i as f32 * 84.0;
+            card(v, y, 76.0);
+            v.c.text(name, 34.0, y + 28.0, 0.0, 16.0, SemiBold, 0.0, FG);
+            v.c.text(now, 34.0, y + 50.0, 0.0, 13.0, Regular, 0.0, MUTED);
+            v.c.icon("M9 5l7 7-7 7", 336.0, y + 28.0, 20.0, MUTED);
+            v.zone([16.0, y, 358.0, 76.0], act);
         }
+    }
+}
+
+/// Marca de escolhido, à direita de uma linha.
+fn mark(v: &mut View, cy: f32, on: bool) {
+    v.c.rect(330.0, cy - 11.0, 22.0, 22.0, 11.0, if on { theme::accent() } else { 0x3a3b44 });
+    if on {
+        v.c.icon("M5 12.5l5 5L19 7.5", 333.0, cy - 8.0, 16.0, BG);
+    } else {
+        v.c.rect(332.0, cy - 9.0, 18.0, 18.0, 9.0, SURFACE);
     }
 }
 
@@ -485,7 +618,7 @@ mod tests {
 
     #[test]
     fn guarda_e_le() {
-        let s = Settings { light: true, icon: 3, clock: 5, shape: 1, accent: 8, tiles: 2, menu: 1, wall_lock: 7, wall_home: 2, face: 4, size: 0, place: 2, battery: 2, percent: false, hour: 2, bar_wifi: false, notices: false, tint: true, labels: false, vibrate: false, quiet: true, sleep: 4, lock: 3, plane: 5, widgets: vec![3, 0], bright: 0.25, slots: [9, 8, 2, 11], pin: Some("aa:bb".into()) };
+        let s = Settings { light: true, icon: 3, clock: 5, shape: 1, accent: 8, tiles: 2, menu: 1, wall_lock: 7, wall_home: 2, face: 4, size: 0, place: 2, battery: 2, percent: false, hour: 2, bar_wifi: false, notices: false, tint: true, labels: false, vibrate: false, quiet: true, code: 3, taps: 7, shuffle: true, hide: false, keys: 2, gesture: 4, sleep: 4, lock: 3, plane: 5, widgets: vec![3, 0], bright: 0.25, slots: [9, 8, 2, 11], pin: Some("aa:bb".into()) };
         assert_eq!(Settings::parse(&s.text()), s);
         assert_eq!(Settings::parse("lixo\nforma=x\natalhos=1,2\natalhos=99,1,2,3\n"), Settings::default());
     }

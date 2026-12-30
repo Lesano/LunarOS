@@ -15,6 +15,7 @@ mod touch;
 mod usb;
 mod wifi;
 mod bt;
+mod hid;
 mod wpa;
 
 use std::ffi::CString;

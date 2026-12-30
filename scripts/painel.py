@@ -8,9 +8,10 @@ out.mkdir(parents=True, exist_ok=True)
 tmp = tempfile.mkdtemp()
 sock = f"{tmp}/qmp"
 # Um registo por teste, para poderem correr ao mesmo tempo
-log_file = root / "build" / (pathlib.Path(sys.argv[0]).stem + ".log")
+log_file = root / "build" / ("-".join([pathlib.Path(sys.argv[0]).stem, *sys.argv[1:]]) + ".log")
+EXTRA = os.environ.get("LUNAR_QEMU", "").split()
 serial = open(log_file, "wb")
-p = subprocess.Popen([root / "scripts/run-qemu.sh", "-qmp", f"unix:{sock},server,nowait"],
+p = subprocess.Popen([root / "scripts/run-qemu.sh", "-qmp", f"unix:{sock},server,nowait", *EXTRA],
                      stdin=subprocess.PIPE, stdout=serial, stderr=subprocess.STDOUT)
 W, H = 390, 2280 / (1080 / 390)  # unidades do design
 ok = True

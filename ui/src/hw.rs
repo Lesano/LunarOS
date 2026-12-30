@@ -100,6 +100,32 @@ impl Backlight {
     }
 }
 
+/// Suspende o telemóvel, com um alarme para daqui a `limit` segundos. Volta
+/// quando ele acorda e diz quanto tempo dormiu.
+pub fn suspend(limit: u64) -> Duration {
+    let now = || {
+        let mut t: libc::timespec = unsafe { std::mem::zeroed() };
+        unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut t) };
+        Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+    };
+    let alarm = "/sys/class/rtc/rtc0/wakealarm";
+    // Sem alarme não se dorme: é ele que garante que o telemóvel acorda
+    if let Err(e) = fs::write(alarm, "0").and_then(|_| fs::write(alarm, format!("+{limit}"))) {
+        eprintln!("[ui] alarme: {e}");
+        return Duration::ZERO;
+    }
+    let (level, start) = (battery().map_or(0, |b| b.0), now());
+    let r = fs::write("/sys/power/state", "freeze");
+    let slept = now() - start;
+    let _ = fs::write(alarm, "0");
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open("/run/sono.log") {
+        use std::io::Write;
+        let after = battery().map_or(0, |b| b.0);
+        let _ = writeln!(f, "[{}] dormiu {} s, bateria {level}% -> {after}% {}", start.as_secs(), slept.as_secs(), r.err().map_or(String::new(), |e| e.to_string()));
+    }
+    slept
+}
+
 /// Mantém a interface nos núcleos rápidos.
 pub fn use_fast_cores() {
     let cap: Vec<u32> = (0..64)

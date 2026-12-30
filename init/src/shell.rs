@@ -23,6 +23,7 @@ charge           bateria, corrente e carregador
 modem            o que o modem fez desde o arranque
 wifi             o que o Wi-Fi fez desde o arranque
 scan             procura redes Wi-Fi
+naps             quanto dormiu com o ecrã apagado
 bluetooth        o que o Bluetooth fez desde o arranque
 time <segundos>  acerta o relógio (segundos desde 1970, UTC)
 bench            mede a fluidez da interface
@@ -216,6 +217,7 @@ fn execute(cmd: &str, args: &[&str]) -> io::Result<()> {
         }
         "modem" => fs::read_to_string(crate::modem::LOG).map(|t| print!("{t}")),
         "wifi" => fs::read_to_string(crate::wifi::LOG).map(|t| print!("{t}")),
+        "naps" => fs::read_to_string("/run/sono.log").map(|t| print!("{t}")),
         "bluetooth" => fs::read_to_string(crate::bt::LOG).map(|t| print!("{t}")),
         "scan" => crate::wifi::scan().map(|v| {
             for n in v {

@@ -65,6 +65,8 @@ pub struct Network {
     pub dbm: i32,
     pub mhz: u32,
     pub secure: bool,
+    /// Wi-Fi 4 ou 5; 0 se for mais antigo
+    pub era: u8,
     bssid: [u8; 6],
     rsn: Option<Vec<u8>>,
 }
@@ -240,7 +242,7 @@ pub fn scan() -> io::Result<Vec<Network>> {
     let mut v: Vec<Network> = Vec::new();
     for (_, m) in nl.request(CMD_GET_SCAN, NLM_DUMP, &ifindex)? {
         let Some(bss) = find(&m, ATTR_BSS) else { continue };
-        let mut n = Network { ssid: String::new(), dbm: -100, mhz: find(bss, 2).map_or(0, num), secure: false, bssid: [0; 6], rsn: None };
+        let mut n = Network { ssid: String::new(), dbm: -100, mhz: find(bss, 2).map_or(0, num), secure: false, era: 0, bssid: [0; 6], rsn: None };
         if let Some(b) = find(bss, 1).and_then(|b| b.try_into().ok()) {
             n.bssid = b;
         }
@@ -254,6 +256,10 @@ pub fn scan() -> io::Result<Vec<Network>> {
             let (id, d) = (ies[0], &ies[2..2 + ies[1] as usize]);
             match id {
                 0 => n.ssid = String::from_utf8_lossy(d).trim_matches('\0').to_string(),
+                45 => n.era = n.era.max(4),
+                // O 5 só existe nos 5 GHz. O rádio do telemóvel pára aqui: numa
+                // rede Wi-Fi 6 a ligação é na mesma Wi-Fi 5
+                191 if n.mhz > 4900 => n.era = 5,
                 48 => (n.secure, n.rsn) = (true, Some(d.to_vec())),
                 221 if d.starts_with(&[0, 0x50, 0xf2, 1]) => n.secure = true,
                 _ => {}
@@ -318,6 +324,8 @@ struct State {
     phase: Phase,
     ssid: String,
     note: String,
+    /// Geração da antena a que se ligou
+    era: u8,
     nets: Vec<Network>,
     /// Palavras-passe das redes que já ligaram
     saved: HashMap<String, String>,
@@ -353,7 +361,10 @@ impl Shared {
         let mut t = format!("{}\t{phase}\t{}\t{}\n", if s.on { "on" } else { "off" }, safe(&s.ssid), safe(&s.note));
         for n in &s.nets {
             let saved = s.saved.contains_key(&n.ssid);
-            t += &format!("{}\t{}\t{}\t{}\n", n.dbm, n.secure as u8, saved as u8, safe(&n.ssid));
+            // A mesma rede pode ter várias antenas: conta aquela em que se está
+            let mine = s.phase == Phase::Connected && s.ssid == n.ssid && s.era > 0;
+            let era = if mine { s.era } else { n.era };
+            t += &format!("{}\t{}\t{}\t{era}\t{}\n", n.dbm, n.secure as u8, saved as u8, safe(&n.ssid));
         }
         let tmp = format!("{STATUS}.novo");
         let _ = fs::write(&tmp, t).and_then(|_| fs::rename(&tmp, STATUS));
@@ -593,7 +604,8 @@ fn connect(sh: &Arc<Shared>, ssid: &str, pass: Option<String>) {
         let s = sh.state.lock().unwrap();
         (s.nets.iter().find(|n| n.ssid == ssid).cloned(), s.saved.get(ssid).cloned())
     };
-    sh.update(|s| s.ssid = ssid.to_string());
+    let era = net.as_ref().map_or(0, |n| n.era);
+    sh.update(|s| (s.ssid, s.era) = (ssid.to_string(), era));
     let Some(n) = net else {
         return sh.report(turn, Phase::Failed, "A rede já não está ao alcance");
     };
@@ -622,10 +634,10 @@ fn demo(sh: &Shared, sock: &UnixDatagram) {
         thread::sleep(Duration::from_millis(100));
     }
     sh.load();
-    let net = |ssid: &str, dbm, secure| Network { ssid: ssid.into(), dbm, mhz: 2412, secure, bssid: [0; 6], rsn: None };
+    let net = |ssid: &str, dbm, secure, era| Network { ssid: ssid.into(), dbm, mhz: 2412, secure, era, bssid: [0; 6], rsn: None };
     sh.update(|s| {
         s.phase = Phase::Idle;
-        s.nets = vec![net("Casa", -45, true), net("Café aberto", -62, false), net("Vizinho", -83, true)];
+        s.nets = vec![net("Casa", -45, true, 5), net("Café aberto", -62, false, 4), net("Vizinho", -83, true, 0)];
     });
     let mut buf = [0; 512];
     while let Ok(n) = sock.recv(&mut buf) {
@@ -669,6 +681,7 @@ pub fn run() {
             phase: Phase::Starting,
             ssid: String::new(),
             note: String::new(),
+            era: 0,
             nets: Vec::new(),
             saved: HashMap::new(),
         }),
@@ -695,6 +708,16 @@ pub fn run() {
                     sh.turn.fetch_add(1, Ordering::SeqCst);
                     sh.update(|s| (s.on, s.phase, s.ssid, s.nets) = (false, Phase::Idle, String::new(), Vec::new()));
                     disconnect();
+                }
+                // O telemóvel esteve a dormir e a rede caiu: liga-se já
+                Some("wake") => {
+                    sh.turn.fetch_add(1, Ordering::SeqCst);
+                    sh.update(|s| {
+                        if s.on && s.phase != Phase::Starting {
+                            (s.phase, s.note) = (Phase::Idle, String::new());
+                        }
+                    });
+                    next_scan = Instant::now();
                 }
                 // A interface pede enquanto a lista está à vista
                 Some("scan") => next_scan = next_scan.min(Instant::now() + Duration::from_secs(1)),

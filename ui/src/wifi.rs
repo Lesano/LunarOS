@@ -156,6 +156,11 @@ impl Page {
     }
 
     /// Ao abrir o ecrã, começa sempre pela lista.
+    /// Está na lista de redes, e não a pedir a palavra-passe?
+    pub fn top(&self) -> bool {
+        self.asking.is_none()
+    }
+
     pub fn open(&mut self) {
         self.close();
         if self.status.on {
@@ -210,7 +215,8 @@ impl Page {
 
     fn draw_list(&self, c: &mut Canvas, h: f32) {
         let st = &self.status;
-        c.text("Wi-Fi", 24.0, 88.0, 0.0, 34.0, Bold, 0.0, FG);
+        c.icon("M15 5l-7 7 7 7", 18.0, 76.0, 24.0, FG);
+        c.text("Wi-Fi", 52.0, 88.0, 0.0, 22.0, Bold, 0.0, FG);
         c.rect(314.0, 73.0, 52.0, 30.0, 15.0, if st.on { FG } else { 0x3a3b44 });
         c.rect(if st.on { 340.0 } else { 318.0 }, 77.0, 22.0, 22.0, 11.0, if st.on { BG } else { MUTED });
         let note = match () {
@@ -257,6 +263,9 @@ impl Page {
         if self.asking.is_none() {
             if inside(p, 300.0, 60.0, 90.0, 56.0) {
                 return Some(Key::Switch);
+            }
+            if inside(p, 0.0, 60.0, 200.0, 56.0) {
+                return Some(Key::Back);
             }
             let i = ((p.1 - LIST_Y) / ROW_H).floor();
             let n = self.status.nets.len().min(Self::rows(h));

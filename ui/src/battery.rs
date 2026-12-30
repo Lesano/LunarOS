@@ -1,0 +1,72 @@
+//! Bateria da barra de status, nos estilos que se escolhem nas Definições.
+
+use crate::draw::{Canvas, Weight::*};
+use crate::{mix, FG};
+
+pub const STYLES: [&str; 4] = ["Horizontal", "Vertical", "Bola", "Texto"];
+pub const TEXT: u8 = 3;
+
+/// Desenha encostado a `x` pela direita e centrado em `cy`; devolve onde
+/// começa, à esquerda. `k` vai de 0 a 1 quando começa a carregar.
+pub fn draw(c: &mut Canvas, x: f32, cy: f32, level: u8, k: f32, style: u8, percent: bool) -> f32 {
+    let (line, fill) = if level <= 15 { (0xf0876a, 0x8a3a26) } else { (0x8f8c82, 0x57554e) };
+    let (line, fill) = (mix(line, 0x7fc08a, k), mix(fill, 0x2f6b41, k));
+    let part = level.min(100) as f32 / 100.0;
+    let number = level.to_string();
+    // Raio centrado em `bx`, que cresce ao ligar o carregador
+    let bolt = |c: &mut Canvas, bx: f32| {
+        if k > 0.1 {
+            let h = 9.0 * k;
+            c.bolt(bx - 0.35 * h, cy - h / 2.0, h, FG);
+        }
+    };
+    match style {
+        1 => {
+            let left = x - 11.0;
+            c.rect(left + 3.0, cy - 8.5, 5.0, 1.5, 0.7, line);
+            c.outline(left, cy - 6.5, 11.0, 15.0, 3.2, 1.1, line);
+            let h = 11.0 * part;
+            c.rect(left + 2.0, cy + 6.5 - h, 7.0, h.max(0.5), 1.6, fill);
+            bolt(c, left + 5.5);
+            if !percent {
+                return left;
+            }
+            c.text(&number, left - 4.0, cy, 1.0, 12.0, SemiBold, 0.0, FG);
+            left - 4.0 - number.len() as f32 * 7.6
+        }
+        2 => {
+            let left = x - 18.0;
+            c.ring(left + 9.0, cy, 7.9, 2.0, 1.0, mix(fill, crate::BG, 0.45));
+            c.ring(left + 9.0, cy, 7.9, 2.0, part, line);
+            if !percent {
+                bolt(c, left + 9.0);
+                return left;
+            }
+            c.text(&number, left + 9.0, cy, 0.5, if level > 99 { 6.5 } else { 8.5 }, Bold, 0.0, FG);
+            bolt(c, left - 6.0);
+            left - 10.0 * k
+        }
+        TEXT => {
+            c.text(&format!("{number}%"), x, cy, 1.0, 12.5, SemiBold, 0.0, if level <= 15 || k > 0.5 { line } else { FG });
+            let left = x - number.len() as f32 * 8.0 - 11.5;
+            bolt(c, left - 5.0);
+            left - 9.0 * k
+        }
+        _ => {
+            // O número vai lá dentro: ao carregar alarga para caber o raio
+            let w = if percent { 26.0 + 8.0 * k } else { 26.0 };
+            let left = x - 2.5 - w;
+            c.rect(x - 1.5, cy - 2.5, 1.5, 5.0, 0.7, line);
+            c.outline(left, cy - 7.5, w, 15.0, 5.0, 1.1, line);
+            let inner = w - 4.0;
+            c.rect_clip(left + 2.0, cy - 5.5, inner, 11.0, 3.2, inner * part, fill);
+            if percent {
+                c.text(&number, left + w / 2.0 - 4.0 * k, cy, 0.5, 9.5, Bold, 0.0, FG);
+                bolt(c, left + w - 8.2);
+            } else {
+                bolt(c, left + w / 2.0);
+            }
+            left
+        }
+    }
+}

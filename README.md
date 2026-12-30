@@ -2,16 +2,17 @@
 
 Um sistema próprio para o **Xiaomi Mi 8 Lite** (`platina`, Snapdragon 660): kernel Linux, com arranque, interface, Wi-Fi e apps escritos de raiz em Rust.
 
-![Início, apps, multitarefa, definições no modo claro e htop no Terminal](docs/capturas.png)
+![Início, página Sobre, estilos de bateria, um segredo e htop no Terminal](docs/capturas.png)
 
-> **Experimental.** Arranca só na memória, com `fastboot boot`. Precisa de bootloader desbloqueado e só serve para este modelo. Usa por tua conta e risco.
+> **Experimental.** Podes experimentá-lo só na memória, com `fastboot boot`, sem gravar nada. Precisa de bootloader desbloqueado e só serve para este modelo. Usa por tua conta e risco.
 
 ## O que já funciona
 
 - Ecrã, toque, brilho, bateria e botões
 - Início, lista de apps, multitarefa, definições rápidas, ecrã de bloqueio com PIN
 - Avisos que crescem a partir do recorte da câmara
-- Modo claro, cores e forma dos ícones
+- Definições por categorias: modo claro, cores, forma e nomes dos ícones, quatro estilos de bateria e página "Sobre"
+- Widgets no início e gesto de voltar nos lados do ecrã
 - Wi-Fi com WPA2 (testado em 2,4 GHz), endereço e hora automáticos
 - Notas, Calendário, Calculadora, Relógio e Terminal
 - Programas do Alpine Linux no Terminal, com `apk add`
@@ -53,6 +54,8 @@ fastboot boot build/boot.img
 ```
 
 Não grava nada: ao reiniciar volta o que lá estava. O `scripts/arrancar.sh` faz o mesmo a partir do WSL, com o fastboot em `C:\platform-tools`.
+
+Para o LunarOS arrancar sozinho ao ligar, `scripts/gravar-boot.sh` grava-o na partição `boot` (só nessa). **Substitui o arranque do Android**, por isso o script exige primeiro uma cópia da `boot` original em `build/copia/boot-original.img`; com `--repor` volta a pô-la.
 
 **`scripts/instalar-dados.sh --apagar` apaga todos os dados do Android** (a partição `userdata`) para o LunarOS poder guardar ficheiros. Sem isso o sistema arranca, mas não guarda nada.
 

@@ -192,8 +192,7 @@ pub fn clock() -> io::Result<()> {
             Ok(48) if b[0] & 7 == 4 && b[1] != 0 => {
                 // Segundos desde 1900
                 let sec = u32::from_be_bytes([b[40], b[41], b[42], b[43]]) as i64 - 2_208_988_800;
-                let t = libc::timespec { tv_sec: sec as _, tv_nsec: 0 };
-                return check(unsafe { libc::clock_settime(libc::CLOCK_REALTIME, &t) });
+                return crate::clock::set(sec);
             }
             Ok(_) => {}
             Err(e) => last = e,

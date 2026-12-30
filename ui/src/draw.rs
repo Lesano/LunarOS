@@ -151,6 +151,24 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Arco que começa em cima e roda como os ponteiros; `part` 1 é a volta toda.
+    pub fn ring(&mut self, cx: f32, cy: f32, r: f32, width: f32, part: f32, hex: u32) {
+        let n = (part.clamp(0.0, 1.0) * 48.0).ceil() as usize;
+        if n == 0 {
+            return;
+        }
+        let mut p = PathBuilder::new();
+        p.move_to(cx, cy - r);
+        for i in 1..=n {
+            let (sin, cos) = (part.min(1.0) * i as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
+            p.line_to(cx + r * sin, cy - r * cos);
+        }
+        if let Some(p) = p.finish() {
+            let t = Transform::from_scale(self.s, self.s);
+            self.pm.stroke_path(&p, &Self::paint(hex), &Stroke { width, ..Default::default() }, t, None);
+        }
+    }
+
     /// Raio cheio, de altura `h`.
     pub fn bolt(&mut self, x: f32, y: f32, h: f32, hex: u32) {
         let mut p = PathBuilder::new();
@@ -176,9 +194,9 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Ícone 24x24 em traço, a partir de um caminho SVG.
-    pub fn icon(&mut self, svg: &str, x: f32, y: f32, size: f32, hex: u32) {
-        let Ok(bez) = BezPath::from_svg(svg) else { return };
+    /// Caminho SVG numa grelha de 24x24.
+    fn svg(svg: &str) -> Option<Path> {
+        let bez = BezPath::from_svg(svg).ok()?;
         let mut p = PathBuilder::new();
         for el in bez.elements() {
             match *el {
@@ -191,7 +209,20 @@ impl<'a> Canvas<'a> {
                 PathEl::ClosePath => p.close(),
             }
         }
-        let Some(p) = p.finish() else { return };
+        p.finish()
+    }
+
+    /// Como `icon`, mas cheio.
+    pub fn shape(&mut self, svg: &str, x: f32, y: f32, size: f32, hex: u32) {
+        let Some(p) = Self::svg(svg) else { return };
+        let k = self.s * size / 24.0;
+        let t = Transform::from_row(k, 0.0, 0.0, k, x * self.s, y * self.s);
+        self.pm.fill_path(&p, &Self::paint(hex), FillRule::Winding, t, None);
+    }
+
+    /// Ícone 24x24 em traço, a partir de um caminho SVG.
+    pub fn icon(&mut self, svg: &str, x: f32, y: f32, size: f32, hex: u32) {
+        let Some(p) = Self::svg(svg) else { return };
         let st = Stroke {
             width: 1.7,
             line_cap: LineCap::Round,

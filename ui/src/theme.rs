@@ -9,6 +9,7 @@ static LIGHT: AtomicBool = AtomicBool::new(false);
 static ICON: AtomicU32 = AtomicU32::new(0);
 static CLOCK: AtomicU32 = AtomicU32::new(0);
 static SHAPE: AtomicU32 = AtomicU32::new(0);
+static LABELS: AtomicBool = AtomicBool::new(true);
 /// Muda a cada troca, para se deitar fora o que está desenhado
 static EPOCH: AtomicU32 = AtomicU32::new(0);
 
@@ -46,12 +47,18 @@ const SWAP: [(u32, u32); 22] = [
     (0x17181e, 0xdedad0),
 ];
 
-pub fn set(light: bool, icon: u8, clock: u8, shape: u8) {
+pub fn set(light: bool, icon: u8, clock: u8, shape: u8, labels: bool) {
+    LABELS.store(labels, Relaxed);
     LIGHT.store(light, Relaxed);
     ICON.store(icon as u32, Relaxed);
     CLOCK.store(clock as u32, Relaxed);
     SHAPE.store(shape as u32, Relaxed);
     EPOCH.fetch_add(1, Relaxed);
+}
+
+/// Os ícones das apps levam o nome por baixo?
+pub fn labels() -> bool {
+    LABELS.load(Relaxed)
 }
 
 pub fn epoch() -> u32 {

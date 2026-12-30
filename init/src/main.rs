@@ -5,6 +5,7 @@
 //! acontecer, o kernel entra em pânico.
 
 mod alpine;
+mod clock;
 mod modem;
 mod net;
 mod part;

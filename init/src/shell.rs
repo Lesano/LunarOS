@@ -42,10 +42,7 @@ fn set_clock(arg: Option<&&str>) -> io::Result<()> {
         println!("uso: time <segundos>");
         return Ok(());
     };
-    let t = libc::timespec { tv_sec: sec, tv_nsec: 0 };
-    if unsafe { libc::clock_settime(libc::CLOCK_REALTIME, &t) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
+    crate::clock::set(sec)?;
     println!("relógio acertado");
     Ok(())
 }
@@ -198,6 +195,11 @@ fn execute(cmd: &str, args: &[&str]) -> io::Result<()> {
             }
         }
         "key" => crate::touch::key(args.first().unwrap_or(&"")),
+        // Não está na ajuda: é segredo
+        "meow" => {
+            println!("    /\\_/\\      *\n   ( o.o )  .     )\n    > ^ <        *\n  miau! a lua manda festinhas :3");
+            Ok(())
+        }
         "screen" => crate::touch::screen(),
         "input" => inputs(),
         "log" => kernel_log(&args.join(" ")),

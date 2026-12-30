@@ -89,6 +89,10 @@ pub fn mount_data() {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+    // Antes do aviso: a interface já abre com a hora certa
+    if r.is_ok() {
+        crate::clock::restore();
+    }
     let _ = fs::write(DATA_READY, r.map_or_else(|e| format!("sem dados: {e}\n"), |_| "ok\n".into()));
 }
 

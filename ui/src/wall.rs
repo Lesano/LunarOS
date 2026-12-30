@@ -256,14 +256,15 @@ pub fn warm(ids: [u8; 2], w: usize, h: usize, light: bool) {
     }
 }
 
-type Glass = ((u8, u32, u32, u32, bool), Arc<Pixmap>);
+type Key = (u8, u32, u32, u32, bool, u32);
+type Glass = (Key, Arc<Pixmap>);
 static GLASS: Mutex<Vec<Glass>> = Mutex::new(Vec::new());
 
 /// O fundo muito desfocado e tingido com `tint` (0xRRGGBB); `keep` é a parte do
 /// fundo que se vê, em 256 avos. Fica guardado, porque os painéis redesenham-se
 /// a cada quadro das animações.
 pub fn glass(id: u8, w: u32, h: u32, tint: u32, keep: u32, light: bool) -> Arc<Pixmap> {
-    let key = (id, w, h, keep, light);
+    let key = (id, w, h, keep, light, tint);
     let mut all = GLASS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(g) = all.iter().find(|g| g.0 == key) {
         return g.1.clone();
@@ -326,11 +327,12 @@ pub fn glass(id: u8, w: u32, h: u32, tint: u32, keep: u32, light: bool) -> Arc<P
         }
     });
     let pm = Arc::new(pm);
-    // Um do tamanho do ecrã e as miniaturas mais recentes
-    if w > 600 {
-        all.retain(|g| g.0.1 <= 600);
-    } else if all.len() > 6 {
-        all.remove(0);
+    // Três do tamanho do ecrã (menu, PIN e multitarefa) e seis miniaturas
+    let big = |g: &Glass| g.0.1 > 600;
+    let max = if w > 600 { 3 } else { 6 };
+    if all.iter().filter(|g| big(g) == (w > 600)).count() >= max {
+        let i = all.iter().position(|g| big(g) == (w > 600)).unwrap();
+        all.remove(i);
     }
     all.push((key, pm.clone()));
     pm

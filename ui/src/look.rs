@@ -42,7 +42,7 @@ fn mini(v: &mut View, x: f32, y: f32, w: f32, s: &Settings, show: Show) {
     v.c.outline(x, y, w, h, 16.0, 1.0, LINE);
 }
 
-fn choice(v: &mut View, y: f32, name: &str, names: &[&str], now: u8, act: fn(u8) -> Act) {
+pub fn choice(v: &mut View, y: f32, name: &str, names: &[&str], now: u8, act: fn(u8) -> Act) {
     card(v, y, 92.0);
     v.c.text(name, 34.0, y + 23.0, 0.0, 16.0, SemiBold, 0.0, FG);
     chips(v, y + 42.0, names, now, act);
@@ -281,7 +281,22 @@ mod tests {
             page(&mut View { c: &mut c, zones: &mut zones, h: h as f32 / s }, &s2);
             all.push(c.pm);
         }
-        let mut out = format!("P6\n{} {}\n255\n", w * 8, h * 2).into_bytes();
+        // Teclado do PIN sobre o fundo desfocado
+        for (light, wall) in [(false, 6), (false, 3), (true, 6), (true, 5)] {
+            let s2 = Settings { light, wall_lock: wall, ..base.clone() };
+            s2.apply();
+            let mut c = Canvas::new(w, h, s, &fonts);
+            c.haze(wall, 96);
+            let mut zones = Vec::new();
+            let mut v = View { c: &mut c, zones: &mut zones, h: h as f32 / s };
+            v.c.text("Escreve o PIN", 195.0, v.h / 2.0 - 226.0, 0.5, 20.0, SemiBold, 0.0, FG);
+            crate::pin::Pad::default().draw(&mut v, h as f32 / s / 2.0 - 170.0);
+            all.push(c.pm);
+        }
+        while all.len() % 8 != 0 {
+            all.push(Canvas::new(w, h, s, &fonts).pm);
+        }
+        let mut out = format!("P6\n{} {}\n255\n", w * 8, h * (all.len() / 8)).into_bytes();
         for row in all.chunks(8) {
             for y in 0..h {
                 for pm in row {

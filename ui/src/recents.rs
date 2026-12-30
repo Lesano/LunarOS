@@ -3,15 +3,17 @@
 
 use crate::draw::{Canvas, Fonts, Weight::*};
 use crate::window::Rect;
-use crate::{ease, inside, ANIM, APPS, BG, FG, MUTED, SURFACE};
+use crate::{ease, inside, ANIM, APPS, FG, MUTED, SURFACE};
 use std::time::Instant;
 use tiny_skia::Pixmap;
 
 /// Tamanho dos cartões em relação ao ecrã
-const SCALE: f32 = 0.6;
+const SCALE: f32 = 0.66;
 const CARD_W: f32 = 390.0 * SCALE;
 const STEP: f32 = CARD_W + 16.0;
 const RADIUS: f32 = 26.0;
+/// Quanto do fundo do início se vê por trás, em 256 avos
+pub const HAZE: u32 = 120;
 
 struct Card {
     app: usize,
@@ -47,13 +49,12 @@ pub struct Recents {
     dirty: bool,
 }
 
-/// Reduz a imagem de uma app, com os cantos já redondos.
+/// Reduz a imagem de uma app, com os cantos já redondos e transparentes.
 fn shrink(src: &Pixmap, s: f32) -> Option<Pixmap> {
     let (sw, sh) = (src.width() as usize, src.height() as usize);
     let (w, h) = ((sw as f32 * SCALE) as usize, (sh as f32 * SCALE) as usize);
     let mut out = Pixmap::new(w as u32, h as u32)?;
     let from = src.data();
-    let bg = crate::theme::map(BG).to_le_bytes();
     let r = RADIUS * s;
     // Média ponderada dos 4 pontos vizinhos, em 1/256
     let at = |i: usize, max: usize| {
@@ -73,9 +74,9 @@ fn shrink(src: &Pixmap, s: f32) -> Option<Pixmap> {
             for c in 0..3 {
                 let mix = |l: &[u8]| l[sx * 4 + c] as u32 * (256 - fx) + l[sx * 4 + 4 + c] as u32 * fx;
                 let v = (mix(a) * (256 - fy) + mix(b) * fy) >> 16;
-                d[c] = ((v * k + bg[c] as u32 * (256 - k)) >> 8) as u8;
+                d[c] = ((v * k) >> 8) as u8;
             }
-            d[3] = 255;
+            d[3] = (k * 255 >> 8) as u8;
         }
     }
     Some(out)
@@ -244,7 +245,7 @@ impl Recents {
 
     // --- Desenho ----------------------------------------------------------
 
-    pub fn render(&mut self, layer: &mut Option<Pixmap>, w: usize, hpx: usize, s: f32, fonts: &Fonts) {
+    pub fn render(&mut self, layer: &mut Option<Pixmap>, w: usize, hpx: usize, s: f32, fonts: &Fonts, wall: u8) {
         if layer.is_some() && !self.dirty {
             return;
         }
@@ -254,7 +255,7 @@ impl Recents {
             Some(pm) => Canvas::reuse(pm, s, fonts),
             None => Canvas::new(w, hpx, s, fonts),
         };
-        c.fill(BG);
+        c.haze(wall, HAZE);
         if self.is_empty() {
             c.text("Nenhuma app aberta", 195.0, h / 2.0, 0.5, 17.0, Regular, 0.0, MUTED);
             *layer = Some(c.pm);
@@ -268,8 +269,14 @@ impl Recents {
             }
             let up = self.lift.filter(|l| l.0 == i).map_or(0.0, |l| l.1);
             let (name, icon) = APPS[card.app];
-            c.icon(icon, x + 10.0, y - 33.0 + up, 20.0, FG);
-            c.text(name, x + 39.0, y - 23.0 + up, 0.0, 15.0, SemiBold, 0.0, FG);
+            // Os do lado ficam mais apagados; o que se atira desfaz-se a subir
+            let far = ((x - (390.0 - CARD_W) / 2.0).abs() / STEP).min(1.0);
+            let k = ((1.0 - 0.5 * far) * (1.0 + up / 700.0).clamp(0.0, 1.0) * 256.0) as u16;
+            if up > -60.0 {
+                let ink = crate::mix(FG, 0x5c5b57, far);
+                c.icon(icon, x + 10.0, y - 33.0 + up, 20.0, ink);
+                c.text(name, x + 39.0, y - 23.0 + up, 0.0, 15.0, SemiBold, 0.0, ink);
+            }
             if self.ghost == Some(card.app) {
                 continue;
             }
@@ -285,7 +292,13 @@ impl Recents {
                 let d = (((py + r) * w as isize + px + from) * 4) as usize;
                 let o = ((r * sw + from) * 4) as usize;
                 let n = ((to - from) * 4) as usize;
-                c.pm.data_mut()[d..d + n].copy_from_slice(&shot.data()[o..o + n]);
+                let (dst, src) = (&mut c.pm.data_mut()[d..d + n], &shot.data()[o..o + n]);
+                let corner = (RADIUS * s) as isize + 1;
+                if k >= 256 && r >= corner && r < shot.height() as isize - corner {
+                    dst.copy_from_slice(src);
+                } else {
+                    crate::lay(dst, src, k);
+                }
             }
         }
         let y = y + h * SCALE + 24.0;

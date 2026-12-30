@@ -40,6 +40,8 @@ pub enum Act {
     Place(u8),
     BatteryPage,
     SafePage,
+    Sleep(u8),
+    LockAfter(u8),
     AboutPage,
     /// O cartão do LunarOS e o que ele esconde
     Secret,

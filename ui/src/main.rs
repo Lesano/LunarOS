@@ -102,6 +102,8 @@ const TOGGLES: [(&str, &str); 6] = [
 /// O modem ainda não faz chamadas nem dados: o botão fica apagado
 const MOBILE: usize = 1;
 const TORCH: usize = 3;
+/// O ecrã escurece este tempo antes de se apagar sozinho
+const DIM: Duration = Duration::from_secs(4);
 const BLUETOOTH: usize = 2;
 const QUIET: usize = 4;
 const PLANE: usize = 5;
@@ -520,7 +522,16 @@ struct Ui {
     zones: apps::Zones,
     /// PIN no bloqueio: pos é a opacidade
     pad: Panel,
+    /// Teclado do PIN, e o fundo desfocado dele
     pad_l: Option<Pixmap>,
+    haze_l: Option<Pixmap>,
+    /// Último sinal de vida, para o ecrã se apagar sozinho
+    active: Instant,
+    dimmed: bool,
+    /// Apagou-se sozinho: só bloqueia a partir daqui
+    lock_at: Option<Instant>,
+    /// O ecrã está a fechar-se sozinho, e não pelo botão
+    drowsy: bool,
     pad_zones: apps::Zones,
     pin: pin::Pad,
     pin_wait: Option<u64>,
@@ -608,6 +619,12 @@ impl Ui {
             zones: Vec::new(),
             pad: Panel::default(),
             pad_l: None,
+            haze_l: None,
+            // Folga ao arrancar
+            active: Instant::now() + Duration::from_secs(20),
+            dimmed: false,
+            lock_at: None,
+            drowsy: false,
             pad_zones: Vec::new(),
             pin: pin::Pad::default(),
             pin_wait: None,
@@ -930,9 +947,14 @@ impl Ui {
     }
 
     /// Ecrã do PIN, por cima do bloqueio.
+    fn draw_haze(&self) -> Pixmap {
+        let mut c = Canvas::new(self.w, self.hpx, self.s, &self.fonts);
+        c.haze(self.prefs.wall_lock, 96);
+        c.pm
+    }
+
     fn draw_pad(&mut self) -> Pixmap {
         let mut c = Canvas::new(self.w, self.hpx, self.s, &self.fonts);
-        c.fill(BG);
         self.pad_zones.clear();
         let y = self.h / 2.0 - 170.0;
         c.text("Escreve o PIN", 195.0, y - 56.0, 0.5, 20.0, SemiBold, 0.0, FG);
@@ -1082,6 +1104,9 @@ impl Ui {
         if self.pad.pos > 0.0 && self.pad_l.is_none() {
             self.pad_l = Some(self.draw_pad());
         }
+        if self.pad.pos > 0.0 && self.haze_l.is_none() {
+            self.haze_l = Some(self.draw_haze());
+        }
         if self.lock.pos >= 1.0 {
             return;
         }
@@ -1092,7 +1117,7 @@ impl Ui {
             self.draw_drawer();
         }
         if self.rec.pos > 0.0 {
-            self.recents.render(&mut self.rec_l, self.w, self.hpx, self.s, &self.fonts);
+            self.recents.render(&mut self.rec_l, self.w, self.hpx, self.s, &self.fonts, self.prefs.wall_home);
         }
         if self.win.pos > 0.0 {
             match &mut self.win_l {
@@ -1113,7 +1138,9 @@ impl Ui {
         if self.off {
             return false;
         }
-        if self.home_l.is_none() {
+        if self.lock.open && self.prefs.pin.is_some() && self.haze_l.is_none() {
+            self.haze_l = Some(self.draw_haze());
+        } else if self.home_l.is_none() {
             self.home_l = Some(self.draw_home());
         } else if self.drawer_l.is_none() {
             self.draw_drawer();
@@ -1123,6 +1150,9 @@ impl Ui {
             self.lock_l = Some(self.draw_lock());
         } else if self.menu_l.is_none() {
             self.menu_l = Some(self.draw_menu());
+        } else if self.rec_l.is_none() {
+            // O desfoque da multitarefa fica já feito
+            self.recents.render(&mut self.rec_l, self.w, self.hpx, self.s, &self.fonts, self.prefs.wall_home);
         } else {
             return false;
         }
@@ -1275,9 +1305,15 @@ impl Ui {
         let at = y * dst.len()..(y + 1) * dst.len();
         dst.copy_from_slice(&self.lock_l.as_ref().expect("camada por preparar").data()[at.clone()]);
         if self.pad.pos > 0.0 {
-            let k = (self.pad.pos * 256.0) as u32;
-            for (d, s) in dst.iter_mut().zip(&self.pad_l.as_ref().expect("camada por preparar").data()[at]) {
-                *d = ((*s as u32 * k + *d as u32 * (256 - k)) >> 8) as u8;
+            // Primeiro o fundo desfoca-se e leva o relógio, depois sobem as teclas
+            let p = self.pad.pos;
+            let k = (p / 0.55).min(1.0);
+            blend(dst, &self.haze_l.as_ref().expect("camada por preparar").data()[at], (k * (2.0 - k) * 256.0) as u16);
+            let show = ((p - 0.4) / 0.6).clamp(0.0, 1.0);
+            let down = ((1.0 - p) * 70.0 * self.s) as usize;
+            if let Some(from) = y.checked_sub(down).filter(|_| show > 0.0) {
+                let l = self.pad_l.as_ref().expect("camada por preparar");
+                lay(dst, &l.data()[from * dst.len()..(from + 1) * dst.len()], (show * 256.0) as u16);
             }
         }
     }
@@ -1469,7 +1505,7 @@ impl Ui {
     fn forget_all(&mut self) {
         wall::warm([self.prefs.wall_lock, self.prefs.wall_home], self.w, self.hpx, self.prefs.light);
         self.forget_layers();
-        self.sheet_l = None;
+        (self.sheet_l, self.haze_l) = (None, None);
         (self.drawer_l, self.win_l, self.qs_l, self.menu_l, self.pad_l, self.rec_l) = (None, None, None, None, None, None);
         self.recents.forget_shots();
     }
@@ -1877,9 +1913,7 @@ impl Ui {
     fn power_key(&mut self, down: bool, time: Duration) {
         if down {
             if self.off {
-                self.off = false;
-                self.lit = Some(Instant::now());
-                self.light.set(Some(self.bright));
+                self.wake();
             } else if self.closing.is_none() {
                 self.power = Some((Instant::now(), time));
             }
@@ -1889,6 +1923,7 @@ impl Ui {
             } else if self.menu.open {
                 self.menu.go(false);
             } else {
+                self.drowsy = false;
                 self.sleep();
             }
         }
@@ -1905,6 +1940,50 @@ impl Ui {
             return self.leave(cmd);
         }
         (self.armed, self.menu_l) = (Some(i), None);
+    }
+
+    fn wake(&mut self) {
+        (self.off, self.dimmed, self.drowsy) = (false, false, false);
+        (self.lit, self.active) = (Some(Instant::now()), Instant::now());
+        self.light.set(Some(self.bright));
+        if self.lock_at.take().is_some_and(|t| Instant::now() >= t) {
+            self.lock_now();
+        }
+    }
+
+    fn lock_now(&mut self) {
+        self.lock_at = None;
+        self.pin.clear();
+        self.pad.go(false);
+        self.pad.drag(0.0);
+        self.lock.go(true);
+        self.lock.drag(1.0);
+    }
+
+    /// Quanto falta para o ecrã se apagar sozinho.
+    fn idle_left(&self) -> Option<Duration> {
+        let limit = self.prefs.sleep_after()?;
+        let busy = self.off || self.closing.is_some() || self.splash.is_some() || self.press.is_some();
+        // No bloqueio não há nada para ler: apaga-se mais cedo
+        let limit = if self.lock.open { limit.min(Duration::from_secs(if self.pad.open { 30 } else { 15 })) } else { limit };
+        (!busy).then(|| limit.saturating_sub(self.active.elapsed()))
+    }
+
+    /// Escurece um pouco antes de apagar, para dar tempo de tocar.
+    fn check_idle(&mut self) {
+        if self.off || self.closing.is_some() {
+            return;
+        }
+        let left = self.idle_left();
+        let dim = left.is_some_and(|l| l <= DIM);
+        if dim != self.dimmed {
+            self.dimmed = dim;
+            self.light.set(Some(if dim { self.bright * 0.3 } else { self.bright }));
+        }
+        if left == Some(Duration::ZERO) {
+            self.drowsy = true;
+            self.sleep();
+        }
     }
 
     /// Fecha o ecrã em círculo; no fim, `tick` apaga-o.
@@ -1930,11 +2009,12 @@ impl Ui {
         self.rec.go(false);
         self.rec.drag(0.0);
         self.notes.save();
-        self.pin.clear();
-        self.pad.go(false);
-        self.pad.drag(0.0);
-        self.lock.go(true);
-        self.lock.drag(1.0);
+        let delay = self.prefs.lock_after();
+        if self.drowsy && !self.lock.open && !delay.is_zero() {
+            self.lock_at = Some(Instant::now() + delay);
+        } else {
+            self.lock_now();
+        }
     }
 
     /// Mostra a lua a minguar; `halt` vem no fim.
@@ -1959,6 +2039,12 @@ impl Ui {
     }
 
     fn event(&mut self, t: Event) {
+        self.active = Instant::now();
+        if self.closing.is_some() && self.drowsy {
+            // Ia apagar-se sozinho e afinal há alguém: volta atrás
+            self.closing = None;
+            return self.wake();
+        }
         match t {
             Event::Power(down, time) => {
                 if self.splash.is_none() {
@@ -2327,6 +2413,7 @@ impl Ui {
             self.forget_layers();
         }
         // Mais um quadro depois de acabar, para ficar tudo como deve ser
+        self.check_idle();
         let night = self.closing.is_some() || self.lit.is_some();
         self.lit = self.lit.filter(|t| t.elapsed().as_secs_f32() < WAKE);
         if let Some(c) = &mut self.closing {
@@ -2361,9 +2448,7 @@ impl Ui {
         if self.clock_app.alarm() == Some(Duration::ZERO) {
             self.clock_app.finish();
             if self.off {
-                self.off = false;
-                self.lit = Some(Instant::now());
-                self.light.set(Some(self.bright));
+                self.wake();
             }
             self.announce(APPS[CLOCK].1, "Temporizador", Kind::Text("Terminou".into()));
             self.island.hold(Duration::from_secs(20));
@@ -2540,7 +2625,7 @@ fn main() {
             let w = ui.power.map_or(w, |(at, _)| w.min(POWER_HOLD.saturating_sub(at.elapsed())));
             let w = ui.repeat.map_or(w, |(_, at)| w.min(at.saturating_duration_since(Instant::now())));
             let keys = ui.volume_key.map(|(_, at)| at.saturating_duration_since(Instant::now()));
-            [ui.long_press_left(), ui.rest_left(), ui.island.left(), keys, ui.clock_left(), ui.clock_app.alarm(), ui.pill_left().filter(|l| !l.is_zero())].into_iter().flatten().fold(w, Duration::min)
+            [ui.long_press_left(), ui.idle_left().map(|l| if l > DIM { l - DIM } else { l }), ui.rest_left(), ui.island.left(), keys, ui.clock_left(), ui.clock_app.alarm(), ui.pill_left().filter(|l| !l.is_zero())].into_iter().flatten().fold(w, Duration::min)
         };
         let mut fds = input.fds();
         fds.extend(ui.term.fd());

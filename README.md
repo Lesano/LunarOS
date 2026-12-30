@@ -18,6 +18,7 @@ Um sistema próprio para o **Xiaomi Mi 8 Lite** (`platina`, Snapdragon 660): ker
 - Wi-Fi com WPA2 (testado em 2,4 GHz), endereço e hora automáticos
 - Bluetooth: liga e procura aparelhos por perto (ainda não se liga a eles)
 - Modo de voo e silêncio
+- Ecrã que se apaga e bloqueia sozinho, com tempos à escolha
 - Notas, Calendário, Calculadora, Relógio e Terminal
 - Programas do Alpine Linux no Terminal, com `apk add`
 

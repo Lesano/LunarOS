@@ -86,6 +86,17 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Fundo desfocado e escuro, para o que se põe por cima do início ou do
+    /// bloqueio. O fundo liso não tem o que desfocar.
+    pub fn haze(&mut self, id: u8, keep: u32) {
+        if id == crate::wall::PLAIN {
+            return self.fill(crate::BG);
+        }
+        let (w, h) = (self.pm.width(), self.pm.height());
+        let glass = crate::wall::glass(id, w, h, crate::theme::map(crate::BG), keep, crate::theme::light());
+        self.pm.data_mut().copy_from_slice(glass.data());
+    }
+
     /// Fundo dos menus: a cor da folha ou, se for translúcido, o do início
     /// desfocado. `round` é o raio dos cantos de baixo.
     pub fn menu(&mut self, h: f32, round: f32) {

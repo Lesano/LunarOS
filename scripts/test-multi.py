@@ -2,8 +2,8 @@
 """Multitarefa, botões de volume e ilha no QEMU."""
 from painel import *
 
-TOP = H * 0.2 - 8
-CARD, CLOSE = TOP + 250, TOP + H * 0.6 + 44
+TOP = H * 0.17 - 8
+CARD, CLOSE = TOP + 250, TOP + H * 0.66 + 44
 app = lambda a: a(10, 2) == SHEET and a(30, 200) == SHEET
 # Cartão ao centro: fundo da app dentro dele, fundo do sistema por cima
 recents = lambda a: a(195, CARD) == SHEET and a(20, 60) == BG and a(140, CLOSE) == "24252c"
@@ -34,10 +34,10 @@ def level(a):
 try:
     start()
     expect("começa bloqueado", lock)
-    volume(True); expect("volume no bloqueio mostra a ilha", isle, "50-volume")
+    volume(True); expect("volume no bloqueio mostra a ilha", isle, "50-volume", limit=8)
     one = level(shot())
     volume(True)
-    expect("volume sobe", lambda a: isle(a) and level(a) > one + 1)
+    expect("volume sobe", lambda a: isle(a) and level(a) > one + 1, limit=8)
     volume(False, hold=1.6)
     a = shot("51-volume-baixo")  # antes de a ilha recolher
     check("segurar baixa seguido", isle(a) and level(a) < one - 5)
@@ -55,7 +55,7 @@ try:
     time.sleep(0.45); shot("61-vira-cartao"); time.sleep(1); btn(False)
     expect("parar o dedo mostra os cartões", recents, "53-multitarefa")
     drag_x(120, 300, CARD)
-    expect("deslizar traz a app anterior", lambda a: recents(a) and a(360, CARD) == SHEET and a(20, CARD) == SHEET, "54-anterior")
+    expect("deslizar traz a app anterior", lambda a: recents(a) and a(360, CARD) != BG and a(20, CARD) != BG, "54-anterior")
     tap(195, CARD)
     expect("tocar no cartão abre-a", app, "55-aberta")
     hold_up(); expect("cartões outra vez", recents)

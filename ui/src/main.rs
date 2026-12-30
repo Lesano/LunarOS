@@ -43,7 +43,9 @@ const GRIP: u32 = 0x6b6c75;
 const ANIM: f32 = 0.32;
 const UNLOCK: f32 = 0.5;
 /// Apagar e acender o ecrã
-const CLOSE: f32 = 0.32;
+const CLOSE: f32 = 0.4;
+/// Quadros pretos antes de apagar a luz, para o painel mostrar o fim
+const BLACK: u8 = 4;
 const WAKE: f32 = 0.28;
 const QS_H: f32 = 520.0;
 /// Botão de energia da central
@@ -297,6 +299,14 @@ impl Back {
     }
 }
 
+/// Ecrã a fechar-se antes de apagar. Só avança entre quadros desenhados, para
+/// se ver sempre inteiro.
+struct Closing {
+    k: f32,
+    last: Instant,
+    black: u8,
+}
+
 struct Press {
     hit: Hit,
     start: (f32, f32),
@@ -488,7 +498,7 @@ struct Ui {
     splash: Option<Splash>,
     splash_l: Option<Pixmap>,
     /// O ecrã está a fechar-se (vai apagar) ou a acordar, e desde quando
-    closing: Option<Instant>,
+    closing: Option<Closing>,
     lit: Option<Instant>,
     /// Avanço dessa animação, igual para todas as linhas do quadro
     night: f32,
@@ -937,8 +947,8 @@ impl Ui {
         }
         self.island.render(self.w, self.s, &self.fonts);
         self.back.render(self.s, &self.fonts);
-        let part = |t: Option<Instant>, len: f32| t.map(|t| (t.elapsed().as_secs_f32() / len).min(1.0));
-        self.night = part(self.closing, CLOSE).or(part(self.lit, WAKE)).unwrap_or(0.0);
+        let lit = self.lit.map(|t| (t.elapsed().as_secs_f32() / WAKE).min(1.0));
+        self.night = self.closing.as_ref().map(|c| c.k).or(lit).unwrap_or(0.0);
         self.splash_l = self.splash.as_ref().map(|sp| self.draw_splash(sp));
         if self.menu.pos > 0.0 && self.menu_l.is_none() {
             self.menu_l = Some(self.draw_menu());
@@ -1029,7 +1039,8 @@ impl Ui {
         }
         if self.closing.is_some() {
             let k = self.night;
-            let r = (1.0 - k * k) * 480.0 * self.s;
+            // Depressa até à largura do ecrã, mais devagar até ao ponto final
+            let r = (1.0 - k).powf(1.3) * 480.0 * self.s;
             let dy = y as f32 + 0.5 - self.hpx as f32 / 2.0;
             let half = (r * r - dy * dy).max(0.0).sqrt();
             let mid = self.w as f32 / 2.0;
@@ -1040,7 +1051,17 @@ impl Ui {
             self.paint_system(y, dst);
             dst[..a].fill(0);
             dst[b..].fill(0);
-            return dim(&mut dst[a..b], 1.0 - 0.6 * k);
+            dim(&mut dst[a..b], 1.0 - 0.6 * k);
+            // Aro de luz: no bloqueio o meio é preto e o círculo mal se via
+            let inner = (r - 2.0 * self.s).max(0.0);
+            let hole = (inner * inner - dy * dy).max(0.0).sqrt();
+            let glow = [0xd8, 0xe4, 0xe8].map(|v| (v as f32 * (k * 3.0).min(1.0)) as u8);
+            for x in a / 4..b / 4 {
+                if (x as f32 + 0.5 - mid).abs() >= hole {
+                    dst[x * 4..x * 4 + 3].copy_from_slice(&glow);
+                }
+            }
+            return;
         }
         if self.lit.is_some() {
             self.paint_system(y, dst);
@@ -1652,7 +1673,7 @@ impl Ui {
                 self.off = false;
                 self.lit = Some(Instant::now());
                 self.light.set(Some(self.bright));
-            } else {
+            } else if self.closing.is_none() {
                 self.power = Some((Instant::now(), time));
             }
         } else if let Some((_, since)) = self.power.take() {
@@ -1682,8 +1703,8 @@ impl Ui {
     /// Fecha o ecrã em círculo; no fim, `tick` apaga-o.
     fn sleep(&mut self) {
         if self.closing.is_none() {
-            (self.press, self.repeat) = (None, None);
-            self.closing = Some(Instant::now());
+            (self.press, self.repeat, self.power) = (None, None, None);
+            self.closing = Some(Closing { k: 0.0, last: Instant::now(), black: 0 });
         }
     }
 
@@ -1693,6 +1714,8 @@ impl Ui {
         self.press = None;
         self.repeat = None;
         self.light.set(None);
+        self.menu.go(false);
+        self.menu.drag(0.0);
         self.set_edit(None);
         self.volume_key = None;
         self.qs.go(false);
@@ -2049,9 +2072,16 @@ impl Ui {
         // Mais um quadro depois de acabar, para ficar tudo como deve ser
         let night = self.closing.is_some() || self.lit.is_some();
         self.lit = self.lit.filter(|t| t.elapsed().as_secs_f32() < WAKE);
-        if self.closing.is_some_and(|t| t.elapsed().as_secs_f32() >= CLOSE) {
-            self.turn_off();
-            return true;
+        if let Some(c) = &mut self.closing {
+            let dt = std::mem::replace(&mut c.last, Instant::now()).elapsed().as_secs_f32();
+            c.k = (c.k + dt.min(0.034) / CLOSE).min(1.0);
+            if c.k >= 1.0 {
+                c.black += 1;
+            }
+            if c.black > BLACK {
+                self.turn_off();
+                return true;
+            }
         }
         let mut splash = self.splash.is_some();
         if let Some(sp) = &mut self.splash {

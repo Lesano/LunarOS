@@ -38,6 +38,8 @@ pub struct Settings {
     /// cor de destaque
     pub hour: u8,
     pub bar_wifi: bool,
+    /// 4, 5… ao lado do ícone do Wi-Fi
+    pub era: bool,
     pub notices: bool,
     pub tint: bool,
     /// Nomes por baixo dos ícones
@@ -62,6 +64,8 @@ pub struct Settings {
     pub plane: u8,
     pub widgets: Vec<u8>,
     pub bright: f32,
+    /// Passo do volume, de 0 a 16
+    pub volume: u8,
     pub slots: [usize; 4],
     /// Sal e resumo do PIN, nunca o próprio PIN
     pub pin: Option<String>,
@@ -69,7 +73,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { light: false, icon: 0, clock: 0, shape: 0, accent: 0, tiles: 0, menu: 0, wall_lock: 0, wall_home: 0, face: 0, size: 1, place: 0, battery: 0, percent: true, hour: 0, bar_wifi: true, notices: true, tint: false, labels: true, vibrate: true, quiet: false, code: 0, taps: 0, shuffle: false, hide: true, keys: 0, gesture: 0, sleep: 2, lock: 0, plane: 0, widgets: vec![], bright: 0.7, slots: [5, 6, 10, 9], pin: None }
+        Self { light: false, icon: 0, clock: 0, shape: 0, accent: 0, tiles: 0, menu: 0, wall_lock: 0, wall_home: 0, face: 0, size: 1, place: 0, battery: 0, percent: true, hour: 0, bar_wifi: true, era: true, notices: true, tint: false, labels: true, vibrate: true, quiet: false, code: 0, taps: 0, shuffle: false, hide: true, keys: 0, gesture: 0, sleep: 2, lock: 0, plane: 0, widgets: vec![], bright: 0.7, volume: 8, slots: [5, 6, 10, 9], pin: None }
     }
 }
 
@@ -98,13 +102,20 @@ fn upto(v: &str, end: u8, other: u8) -> u8 {
     v.parse().ok().filter(|&n| n < end).unwrap_or(other)
 }
 
-/// Formas de sair do bloqueio: nome, explicação e o que se lê no bloqueio.
-pub const GESTURES: [(&str, &str, &str); 5] = [
-    ("Deslizar para cima", "O relógio sobe com o dedo", "Desliza para cima para desbloquear"),
-    ("Deslizar para o lado", "Para a esquerda ou para a direita", "Desliza para o lado para desbloquear"),
-    ("Pressionar", "Segura o dedo até o círculo encher", "Mantém o dedo no ecrã para desbloquear"),
-    ("Abrir um círculo", "Arrasta para longe de onde tocaste", "Arrasta em qualquer direcção"),
-    ("Dois toques", "Toca duas vezes seguidas", "Toca duas vezes para desbloquear"),
+/// Nome, explicação, frase no bloqueio e desenho.
+pub const GESTURES: [(&str, &str, &str, &str); 12] = [
+    ("Subir", "Desliza para cima: o relógio sobe com o dedo", "Desliza para cima para desbloquear", "M12 20V5M6 11l6-6 6 6"),
+    ("Para o lado", "Desliza para a esquerda ou para a direita", "Desliza para o lado para desbloquear", "M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"),
+    ("Pressionar", "Segura o dedo até o círculo encher e abrir", "Mantém o dedo no ecrã para desbloquear", "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"),
+    ("Círculo", "Arrasta e vês logo o que está por baixo", "Arrasta em qualquer direção", "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 15l6-6M10.5 9H15v4.5"),
+    ("Dois toques", "Toca duas vezes seguidas", "Toca duas vezes para desbloquear", "M9 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM15 8a4 4 0 0 1 0 8"),
+    ("Aproximar", "O ecrã cresce com o dedo e desaparece", "Arrasta para aproximar", "M9 3H3v6M15 3h6v6M9 21H3v-6M15 21h6v-6"),
+    ("Raios de luz", "Um sol segue o dedo e abre em luz", "Arrasta a luz para desbloquear", "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M5 5l1.7 1.7M17.3 17.3L19 19M19 5l-1.7 1.7M6.7 17.3L5 19"),
+    ("Cores", "Bolhas de cor por onde o dedo passa", "Arrasta para espalhar as cores", "M9 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM16.5 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM8.5 21a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"),
+    ("Lua", "Arrasta e a lua enche; cheia, abre", "Enche a lua", "M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"),
+    ("Água", "O ecrã ondula debaixo do dedo", "Arrasta pela água", "M12 3c4 5 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 2-6 6-11z"),
+    ("Fecho", "Puxa para baixo e o ecrã abre ao meio", "Puxa o fecho para baixo", "M5 3l7 9 7-9M12 12v9M10 15h4M10 18h4"),
+    ("Gatinho", "Faz-lhe festas até ele te deixar entrar", "Faz festas ao gatinho", "M5 20V5l4 4h6l4-4v15zM9 13.5v.5M15 13.5v.5M10.5 17c.8.7 2.2.7 3 0"),
 ];
 
 /// Tempo sem tocar até o ecrã se apagar, e daí até bloquear, em segundos.
@@ -134,7 +145,7 @@ impl Settings {
                 "mostrador" => s.face = upto(v, face::STYLES.len() as u8, 0),
                 "tamanho" => s.size = upto(v, 3, 1),
                 "lugar" => s.place = upto(v, 3, 0),
-                "bateria" => s.battery = v.parse().ok().filter(|&b| b <= battery::TEXT).unwrap_or(0),
+                "bateria" => s.battery = v.parse().ok().filter(|&b| b < battery::STYLES.len() as u8).unwrap_or(0),
                 "percentagem" => s.percent = v != "0",
                 "fundo_icones" => s.tiles = upto(v, 3, 0),
                 "menu" => s.menu = upto(v, 3, 0),
@@ -148,6 +159,8 @@ impl Settings {
                 "toques" => s.taps = upto(v, 11, 0),
                 "baralhar" => s.shuffle = v == "1",
                 "teclado" => s.keys = v.parse().ok().filter(|&k| k < 3).unwrap_or(0),
+                "volume" => s.volume = v.parse().unwrap_or(8u8).min(16),
+                "geracao" => s.era = v == "1",
                 "esconder" => s.hide = v == "1",
                 "gesto" => s.gesture = upto(v, GESTURES.len() as u8, 0),
                 "apagar" => s.sleep = upto(v, SLEEP.len() as u8, 2),
@@ -184,10 +197,10 @@ impl Settings {
             self.widgets.iter().map(u8::to_string).collect::<Vec<_>>().join(","), self.bright
         );
         t += &format!(
-            "destaque={}\nfundo_bloqueio={}\nfundo_inicio={}\nmostrador={}\ntamanho={}\nlugar={}\nhora={}\nwifi_na_barra={}\navisos={}\nbarra_com_cor={}\nfundo_icones={}\nmenu={}\nsilencio={}\nvoo={}\napagar={}\nbloquear={}\ncodigo={}\ntoques={}\nbaralhar={}\ngesto={}\nesconder={}\nteclado={}\n",
+            "destaque={}\nfundo_bloqueio={}\nfundo_inicio={}\nmostrador={}\ntamanho={}\nlugar={}\nhora={}\nwifi_na_barra={}\navisos={}\nbarra_com_cor={}\nfundo_icones={}\nmenu={}\nsilencio={}\nvoo={}\napagar={}\nbloquear={}\ncodigo={}\ntoques={}\nbaralhar={}\ngesto={}\nesconder={}\nteclado={}\ngeracao={}\nvolume={}\n",
             self.accent, self.wall_lock, self.wall_home, self.face, self.size, self.place,
             self.hour, self.bar_wifi as u8, self.notices as u8, self.tint as u8, self.tiles, self.menu, self.quiet as u8, self.plane, self.sleep, self.lock,
-            self.code, self.taps, self.shuffle as u8, self.gesture, self.hide as u8, self.keys
+            self.code, self.taps, self.shuffle as u8, self.gesture, self.hide as u8, self.keys, self.era as u8, self.volume
         );
         if let Some(p) = &self.pin {
             t += &format!("pin={p}\n");
@@ -285,7 +298,7 @@ impl App {
             Act::Menu(i) => s.menu = i,
             Act::BarPage => self.go(Step::Bar),
             Act::Hour(i) => s.hour = i,
-            Act::BarWifi => s.bar_wifi = !s.bar_wifi,
+            Act::BarWifi(i) => (s.bar_wifi, s.era) = (i < 2, i == 0),
             Act::Notices => s.notices = !s.notices,
             Act::Tint => s.tint = !s.tint,
             Act::IconPage => self.go(Step::Icons),
@@ -455,17 +468,20 @@ impl App {
 
     fn draw_gesture(v: &mut View, s: &Settings) {
         v.back("Forma de desbloquear");
-        let row = 70.0;
-        card(v, 120.0, row * GESTURES.len() as f32);
-        for (i, (name, about, _)) in GESTURES.iter().enumerate() {
-            let y = 120.0 + i as f32 * row;
-            v.c.text(name, 34.0, y + 25.0, 0.0, 15.5, SemiBold, 0.0, FG);
-            v.c.text(about, 34.0, y + 46.0, 0.0, 12.5, Regular, 0.0, MUTED);
-            mark(v, y + row / 2.0, s.gesture == i as u8);
-            v.zone([16.0, y, 358.0, row], Act::Gesture(i as u8));
+        const W: f32 = 114.0;
+        for (i, (name, _, _, icon)) in GESTURES.iter().enumerate() {
+            let (x, y) = (16.0 + (i % 3) as f32 * (W + 8.0), 120.0 + (i / 3) as f32 * 108.0);
+            let on = s.gesture == i as u8;
+            v.c.rect(x, y, W, 100.0, 24.0, SURFACE);
+            if on {
+                v.c.outline(x, y, W, 100.0, 24.0, 2.0, theme::accent());
+            }
+            v.c.icon(icon, x + W / 2.0 - 16.0, y + 20.0, 32.0, if on { theme::accent() } else { FG });
+            v.c.text(name, x + W / 2.0, y + 76.0, 0.5, 13.0, SemiBold, 0.0, FG);
+            v.zone([x, y, W, 100.0], Act::Gesture(i as u8));
         }
-        let y = 120.0 + row * GESTURES.len() as f32 + 22.0;
-        v.c.text("Com código, o gesto abre primeiro o código", 34.0, y, 0.0, 12.5, Regular, 0.0, MUTED);
+        v.c.text(GESTURES[s.gesture as usize].1, 195.0, 574.0, 0.5, 14.0, Regular, 0.0, FG);
+        v.c.text("Com código, o gesto abre primeiro o código", 195.0, 600.0, 0.5, 12.5, Regular, 0.0, MUTED);
     }
 
     fn draw_battery(v: &mut View, power: Option<(u8, bool)>) {
@@ -618,7 +634,7 @@ mod tests {
 
     #[test]
     fn guarda_e_le() {
-        let s = Settings { light: true, icon: 3, clock: 5, shape: 1, accent: 8, tiles: 2, menu: 1, wall_lock: 7, wall_home: 2, face: 4, size: 0, place: 2, battery: 2, percent: false, hour: 2, bar_wifi: false, notices: false, tint: true, labels: false, vibrate: false, quiet: true, code: 3, taps: 7, shuffle: true, hide: false, keys: 2, gesture: 4, sleep: 4, lock: 3, plane: 5, widgets: vec![3, 0], bright: 0.25, slots: [9, 8, 2, 11], pin: Some("aa:bb".into()) };
+        let s = Settings { light: true, icon: 3, clock: 5, shape: 1, accent: 8, tiles: 2, menu: 1, wall_lock: 7, wall_home: 2, face: 4, size: 0, place: 2, battery: 2, percent: false, hour: 2, bar_wifi: false, era: false, notices: false, tint: true, labels: false, vibrate: false, quiet: true, code: 3, taps: 7, shuffle: true, hide: false, keys: 2, gesture: 7, sleep: 4, lock: 3, plane: 5, widgets: vec![3, 0], bright: 0.25, volume: 3, slots: [9, 8, 2, 11], pin: Some("aa:bb".into()) };
         assert_eq!(Settings::parse(&s.text()), s);
         assert_eq!(Settings::parse("lixo\nforma=x\natalhos=1,2\natalhos=99,1,2,3\n"), Settings::default());
     }

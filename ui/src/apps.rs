@@ -31,7 +31,8 @@ pub enum Act {
     Tiles(u8),
     Menu(u8),
     Hour(u8),
-    BarWifi,
+    /// Com a geração, só o ícone, ou nada
+    BarWifi(u8),
     Notices,
     Tint,
     Target(u8),

@@ -67,6 +67,8 @@ pub struct Network {
     pub secure: bool,
     /// Wi-Fi 4 ou 5; 0 se for mais antigo
     pub era: u8,
+    /// A mesma rede na outra banda
+    pub spare: Option<Box<Network>>,
     bssid: [u8; 6],
     rsn: Option<Vec<u8>>,
 }
@@ -242,7 +244,7 @@ pub fn scan() -> io::Result<Vec<Network>> {
     let mut v: Vec<Network> = Vec::new();
     for (_, m) in nl.request(CMD_GET_SCAN, NLM_DUMP, &ifindex)? {
         let Some(bss) = find(&m, ATTR_BSS) else { continue };
-        let mut n = Network { ssid: String::new(), dbm: -100, mhz: find(bss, 2).map_or(0, num), secure: false, era: 0, bssid: [0; 6], rsn: None };
+        let mut n = Network { ssid: String::new(), dbm: -100, mhz: find(bss, 2).map_or(0, num), secure: false, era: 0, spare: None, bssid: [0; 6], rsn: None };
         if let Some(b) = find(bss, 1).and_then(|b| b.try_into().ok()) {
             n.bssid = b;
         }
@@ -270,11 +272,24 @@ pub fn scan() -> io::Result<Vec<Network>> {
             v.push(n);
         }
     }
-    // A mesma rede aparece uma vez por antena: fica a mais forte
-    v.sort_by_key(|n| -n.dbm);
-    let mut seen = std::collections::HashSet::new();
-    v.retain(|n| seen.insert(n.ssid.clone()));
-    Ok(v)
+    Ok(pick(v))
+}
+
+/// A mesma rede aparece uma vez por antena: fica a melhor. Os 5 GHz são bem
+/// mais rápidos, por isso ganham aos 2,4 desde que o sinal chegue. A melhor da
+/// outra banda fica de reserva.
+fn pick(mut v: Vec<Network>) -> Vec<Network> {
+    v.sort_by_key(|n| -(n.dbm + if n.mhz > 4900 && n.dbm > -72 { 30 } else { 0 }));
+    let mut out: Vec<Network> = Vec::new();
+    for n in v {
+        match out.iter_mut().find(|o| o.ssid == n.ssid) {
+            Some(o) if o.spare.is_none() && (o.mhz > 4900) != (n.mhz > 4900) => o.spare = Some(Box::new(n)),
+            Some(_) => {}
+            None => out.push(n),
+        }
+    }
+    out.sort_by_key(|n| -n.dbm);
+    out
 }
 
 // --- Ligação ---------------------------------------------------------------
@@ -617,7 +632,17 @@ fn connect(sh: &Arc<Shared>, ssid: &str, pass: Option<String>) {
     let sh = sh.clone();
     thread::spawn(move || {
         disconnect();
-        if let Err(e) = session(&sh, turn, &n, &pass) {
+        let mut r = session(&sh, turn, &n, &pass);
+        // Os 5 GHz falharam: tenta a outra banda, se a culpa não for da chave
+        if let (Err(e), Some(other)) = (&r, &n.spare) {
+            if sh.current(turn) && !e.contains("alavra-passe") {
+                log(format!("{} MHz: {e}; tenta {} MHz", n.mhz, other.mhz));
+                disconnect();
+                sh.update(|s| s.era = other.era);
+                r = session(&sh, turn, other, &pass);
+            }
+        }
+        if let Err(e) = r {
             if sh.current(turn) {
                 disconnect();
                 sh.report(turn, Phase::Failed, &e);
@@ -634,7 +659,7 @@ fn demo(sh: &Shared, sock: &UnixDatagram) {
         thread::sleep(Duration::from_millis(100));
     }
     sh.load();
-    let net = |ssid: &str, dbm, secure, era| Network { ssid: ssid.into(), dbm, mhz: 2412, secure, era, bssid: [0; 6], rsn: None };
+    let net = |ssid: &str, dbm, secure, era| Network { ssid: ssid.into(), dbm, mhz: 2412, secure, era, spare: None, bssid: [0; 6], rsn: None };
     sh.update(|s| {
         s.phase = Phase::Idle;
         s.nets = vec![net("Casa", -45, true, 5), net("Café aberto", -62, false, 4), net("Vizinho", -83, true, 0)];
@@ -770,5 +795,19 @@ pub fn run() {
                 next_scan = Instant::now() + Duration::from_secs(5);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escolhe_a_banda() {
+        let n = |ssid: &str, dbm, mhz| Network { ssid: ssid.into(), dbm, mhz, secure: true, era: 0, spare: None, bssid: [0; 6], rsn: None };
+        let v = pick(vec![n("a", -40, 2412), n("a", -60, 5180), n("a", -50, 2437), n("b", -45, 2412), n("b", -80, 5180), n("c", -70, 2412)]);
+        let seen: Vec<_> = v.iter().map(|n| (n.ssid.as_str(), n.mhz, n.spare.as_ref().map(|s| (s.dbm, s.mhz)))).collect();
+        // Sinal bom: 5 GHz com a melhor de 2,4 de reserva. Fraco: ao contrário
+        assert_eq!(seen, [("b", 2412, Some((-80, 5180))), ("a", 5180, Some((-40, 2412))), ("c", 2412, None)]);
     }
 }

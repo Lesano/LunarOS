@@ -1,10 +1,13 @@
 //! Bateria da barra de status, nos estilos que se escolhem na Personalização.
 
 use crate::draw::{Canvas, Weight::*};
-use crate::{mix, FG};
+use crate::{mix, BG, FG};
 
-pub const STYLES: [&str; 4] = ["Horizontal", "Vertical", "Bola", "Texto"];
+pub const STYLES: [&str; 8] = ["Horizontal", "Vertical", "Bola", "Texto", "Pílula", "Barra", "Pixel", "Nenhuma"];
 pub const TEXT: u8 = 3;
+/// Uma linha a toda a largura, por baixo da barra de estado
+pub const BAR: u8 = 5;
+pub const NONE: u8 = 7;
 
 /// Desenha encostado a `x` pela direita e centrado em `cy`; devolve onde
 /// começa, à esquerda. `k` vai de 0 a 1 quando começa a carregar; `ink` é a cor
@@ -55,6 +58,57 @@ pub fn draw(c: &mut Canvas, x: f32, cy: f32, level: u8, k: f32, style: u8, perce
             bolt(c, left - 5.0);
             left - 9.0 * k
         }
+        // Cheia, com o número recortado a escuro
+        4 => {
+            let w = if percent { 25.0 + 8.0 * k } else { 25.0 };
+            let left = x - 2.5 - w;
+            let full = if level <= 15 || k > 0.0 { mix(if level <= 15 { line } else { ink }, 0x7fc08a, k) } else { ink };
+            let empty = mix(BG, full, 0.5);
+            c.rect(x - 1.8, cy - 2.2, 1.8, 4.4, 0.9, empty);
+            c.rect(left, cy - 6.8, w, 13.6, 6.0, empty);
+            c.rect_clip(left, cy - 6.8, w, 13.6, 6.0, w * part, full);
+            let dark = |c: &mut Canvas, bx: f32| {
+                let h = 9.0 * k;
+                c.bolt(bx - 0.35 * h, cy - h / 2.0, h, BG);
+            };
+            if percent {
+                c.text(&number, left + w / 2.0 - 4.0 * k, cy, 0.5, 10.0, Bold, 0.0, BG);
+            }
+            if k > 0.1 {
+                dark(c, if percent { left + w - 8.0 } else { left + w / 2.0 });
+            }
+            left
+        }
+        BAR => {
+            // Só a linha enche; a barra fica livre para o resto
+            let color = if level <= 15 || k > 0.0 { mix(if level <= 15 { line } else { ink }, 0x7fc08a, k) } else { ink };
+            c.rect(0.0, cy + 17.0, 390.0, 2.0, 0.0, mix(BG, ink, 0.16));
+            c.rect(0.0, cy + 17.0, 390.0 * part, 2.0, 1.0, color);
+            if !percent {
+                return x + 7.0;
+            }
+            c.text(&number, x, cy, 1.0, 12.0, SemiBold, 0.0, ink);
+            x - number.len() as f32 * 7.6
+        }
+        // Em pé e cheia, com a percentagem à direita
+        6 => {
+            let wide = if percent { number.len() as f32 * 7.6 + 13.5 } else { 0.0 };
+            if percent {
+                c.text(&format!("{number}%"), x, cy, 1.0, 12.0, SemiBold, 0.0, ink);
+            }
+            let left = x - wide - 9.5;
+            let full = if level <= 15 && k < 0.5 { line } else { ink };
+            c.rect(left + 2.8, cy - 8.0, 3.9, 2.5, 0.8, mix(BG, full, if part >= 1.0 { 1.0 } else { 0.4 }));
+            c.rect(left, cy - 6.5, 9.5, 14.0, 1.8, mix(BG, full, 0.4));
+            let h = (14.0 * part).max(1.0);
+            c.rect(left, cy + 7.5 - h, 9.5, h, 1.8, full);
+            if k > 0.1 {
+                let h = 9.0 * k;
+                c.bolt(left + 4.75 - 0.35 * h, cy + 0.5 - h / 2.0, h, BG);
+            }
+            left
+        }
+        NONE => x + 7.0,
         _ => {
             // O número vai lá dentro: ao carregar alarga para caber o raio
             let w = if percent { 26.0 + 8.0 * k } else { 26.0 };

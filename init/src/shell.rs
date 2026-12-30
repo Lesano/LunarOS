@@ -23,6 +23,8 @@ charge           bateria, corrente e carregador
 modem            o que o modem fez desde o arranque
 wifi             o que o Wi-Fi fez desde o arranque
 scan             procura redes Wi-Fi
+sound [start]    placa de som; com start, liga o processador de áudio
+beep [1 a 5]     tom de um segundo no altifalante, sempre baixo
 naps             quanto dormiu com o ecrã apagado
 bluetooth        o que o Bluetooth fez desde o arranque
 time <segundos>  acerta o relógio (segundos desde 1970, UTC)
@@ -217,10 +219,20 @@ fn execute(cmd: &str, args: &[&str]) -> io::Result<()> {
         }
         "modem" => fs::read_to_string(crate::modem::LOG).map(|t| print!("{t}")),
         "wifi" => fs::read_to_string(crate::wifi::LOG).map(|t| print!("{t}")),
+        "sound" => {
+            let r = if args.first() == Some(&"start") { crate::sound::start() } else { Ok(()) };
+            print!("{}", crate::sound::report());
+            r
+        }
+        "formats" => crate::sound::formats(),
+        "beep" => crate::sound::beep(args.first().and_then(|a| a.parse().ok()).unwrap_or(1)),
         "naps" => fs::read_to_string("/run/sono.log").map(|t| print!("{t}")),
         "bluetooth" => fs::read_to_string(crate::bt::LOG).map(|t| print!("{t}")),
         "scan" => crate::wifi::scan().map(|v| {
             for n in v {
+                if let Some(o) = &n.spare {
+                    println!("{:>4} dBm  {} MHz  a mesma, na outra banda:", o.dbm, o.mhz);
+                }
                 println!("{:>4} dBm  {} MHz  {}  {}", n.dbm, n.mhz, if n.secure { "WPA   " } else { "aberta" }, n.ssid);
             }
         }),

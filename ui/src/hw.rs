@@ -126,6 +126,21 @@ pub fn suspend(limit: u64) -> Duration {
     slept
 }
 
+/// Quantos núcleos há, mesmo os que este fio não usa.
+pub fn cores() -> usize {
+    // O sysconf da musl só conta os que este fio pode usar
+    (0..64).take_while(|i| fs::exists(format!("/sys/devices/system/cpu/cpu{i}")).unwrap_or(false)).count().max(1)
+}
+
+/// Deixa o fio atual correr em qualquer núcleo.
+pub fn use_all_cores() {
+    unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        (0..cores()).for_each(|i| libc::CPU_SET(i, &mut set));
+        libc::sched_setaffinity(0, std::mem::size_of_val(&set), &set);
+    }
+}
+
 /// Mantém a interface nos núcleos rápidos.
 pub fn use_fast_cores() {
     let cap: Vec<u32> = (0..64)

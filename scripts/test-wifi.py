@@ -61,7 +61,6 @@ try:
     join()
     joined = lambda a: a(25, ROW(0)) == FG and a(25, ROW(1)) == SURFACE
     expect("liga", joined, "27-ligado")
-    tap(28, 88)
     tap(100, ROW(2))
     time.sleep(1.5)
     expect("rede aberta liga sem perguntar", joined, "28-aberta")

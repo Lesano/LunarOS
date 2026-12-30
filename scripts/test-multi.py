@@ -4,10 +4,11 @@ from painel import *
 
 TOP = H * 0.17 - 8
 CARD, CLOSE = TOP + 250, TOP + H * 0.66 + 44
-app = lambda a: a(10, 2) == SHEET and a(30, 200) == SHEET
-# Cartão ao centro: fundo da app dentro dele, fundo do sistema por cima
-recents = lambda a: a(195, CARD) == SHEET and a(20, 60) == BG and a(140, CLOSE) == "24252c"
-isle = lambda a: a(102, 28) == "000000" and a(288, 28) == "000000"
+app = lambda a: a(10, 2) == SHEET and a(6, 200) == SHEET
+# Cartão ao centro: fundo da app na margem dele, fundo do sistema por cima
+recents = lambda a: a(71, CARD) == SHEET and a(20, 60) == BG and a(140, CLOSE) == "24252c"
+# No rebordo de cima, fora do recorte e longe do que a ilha mostra
+isle = lambda a: a(130, 4) == "000000" and a(262, 4) == "000000"
 
 def hold_up():
     """Desliza a barra para cima e pára o dedo."""
@@ -29,18 +30,40 @@ def drag_x(x1, x2, y):
 
 def level(a):
     """Comprimento claro da barra de volume, em unidades do design."""
-    return sum(a(x / 4, 17) == FG for x in range(1000, 1160)) / 4
+    return sum(int(a(x / 4, 17)[:2], 16) > 0xc0 for x in range(1000, 1160)) / 4
+
+def peak(up, hold=0.1):
+    """Carrega no volume e devolve a barra já cheia; -1 se a ilha não abrir."""
+    volume(up, hold=hold)
+    best, end = -1, time.time() + 6
+    while time.time() < end:
+        a = shot()
+        if isle(a):
+            best = max(best, level(a))
+        elif best >= 0:
+            break  # já recolheu
+        time.sleep(0.05)
+    return best
+
+def seen(name, cond, save=None, limit=6):
+    """A ilha só fica um segundo: basta apanhá-la aberta uma vez."""
+    end = time.time() + limit
+    while not (good := cond(a := shot())) and time.time() < end:
+        time.sleep(0.03)
+    if save:
+        shot(save)
+    check(name, good)
+    return a
 
 try:
     start()
     expect("começa bloqueado", lock)
-    volume(True); expect("volume no bloqueio mostra a ilha", isle, "50-volume", limit=8)
-    one = level(shot())
-    volume(True)
-    expect("volume sobe", lambda a: isle(a) and level(a) > one + 1, limit=8)
-    volume(False, hold=1.6)
-    a = shot("51-volume-baixo")  # antes de a ilha recolher
-    check("segurar baixa seguido", isle(a) and level(a) < one - 5)
+    one = peak(True)
+    check("volume no bloqueio mostra a ilha", one > 5)
+    two = peak(True)
+    check("volume sobe", two > one + 1)
+    low = peak(False, hold=1.6)
+    check("segurar baixa seguido", 0 <= low < one - 5)
     expect("a ilha recolhe sozinha", lambda a: lock(a) and a(102, 28) == BG)
     swipe(195, 600, 300); expect("desbloqueia", home)
     pull()
@@ -72,7 +95,8 @@ try:
     tap(57, 220)
     expect("rede móvel não se liga", lambda a: a.px == before.px)
     tap(240, 220)
-    expect("ligar um botão avisa na ilha", lambda a: isle(a) and a(212, 230) == FG, "58-ilha-botao")
+    seen("ligar um botão avisa na ilha", isle, "58-ilha-botao")
+    expect("o botão fica ligado", lambda a: a(212, 230) == FG)
     log = log_file.read_bytes()
     check("sem reinícios nem erros", b"encerrado" not in log and b"panicked" not in log)
 finally:

@@ -8,6 +8,7 @@ mod apps;
 mod battery;
 mod cat;
 mod charge;
+mod charm;
 mod display;
 mod draw;
 mod face;
@@ -18,8 +19,10 @@ use island::Kind;
 mod keyboard;
 mod look;
 mod pin;
+mod pool;
 mod recents;
 mod settings;
+mod spark;
 mod spring;
 mod term;
 mod theme;
@@ -108,6 +111,16 @@ const CURSOR_STAY: Duration = Duration::from_secs(4);
 const SIDE: u8 = 1;
 const HOLD: u8 = 2;
 const CIRCLE: u8 = 3;
+const TWICE: u8 = 4;
+const NEARER: u8 = 5;
+const RAYS: u8 = 6;
+const COLORS: u8 = 7;
+const MOON: u8 = 8;
+const WATER: u8 = 9;
+const ZIP: u8 = 10;
+const CAT: u8 = 11;
+/// Largura a mais que o fecho corre, em unidades, para acabar de abrir
+const ZIP_MORE: f32 = 470.0;
 /// Segundos a pressionar para desbloquear
 const HOLD_TIME: f32 = 0.6;
 /// Ecrã apagado há este tempo: o telemóvel dorme. E, a dormir, de quanto em
@@ -208,6 +221,8 @@ struct Splash {
 impl Splash {
     /// Altura da faixa desenhada, ao centro
     const H: f32 = 260.0;
+    /// A partir daqui a lua está cheia e nada se mexe, até ao fade
+    const FULL: f32 = 1.5;
     fn new(end: Option<libc::c_int>) -> Self {
         Self { t: 0.0, last: Instant::now(), end }
     }
@@ -404,8 +419,57 @@ fn save_shot(full_w: usize, full_h: usize, paint: impl Fn(usize, &mut [u8])) -> 
 
 /// Escurece uma linha; `keep` 1 deixa-a como está.
 fn dim(dst: &mut [u8], keep: f32) {
-    let k = (keep.clamp(0.0, 1.0) * 256.0) as u32;
-    dst.iter_mut().for_each(|d| *d = ((*d as u32 * k) >> 8) as u8);
+    let k = (keep.clamp(0.0, 1.0) * 256.0) as u16;
+    dst.iter_mut().for_each(|d| *d = ((*d as u16 * k) >> 8) as u8);
+}
+
+thread_local! {
+    static SPARE: std::cell::RefCell<Vec<Vec<u8>>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+/// Linha emprestada, com lixo dentro: pedir memória a cada linha punha os
+/// núcleos à espera uns dos outros.
+struct Spare(Vec<u8>);
+
+fn spare(n: usize) -> Spare {
+    let mut v = SPARE.with_borrow_mut(Vec::pop).unwrap_or_default();
+    v.resize(n, 0);
+    Spare(v)
+}
+
+impl Drop for Spare {
+    fn drop(&mut self) {
+        SPARE.with_borrow_mut(|s| s.push(std::mem::take(&mut self.0)));
+    }
+}
+
+impl std::ops::Deref for Spare {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Spare {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        &mut self.0
+    }
+}
+
+/// Copia `src` esticada a partir do meio; fora dela, `dst` fica como está.
+fn stretch(dst: &mut [u8], src: &[u8], zoom: f32) {
+    let w = dst.len() / 4;
+    let mid = w as f32 / 2.0;
+    // Vírgula fixa 16.16: uma soma por píxel
+    let step = (65536.0 / zoom) as i64;
+    let mut sx = (((0.5 - mid) / zoom + mid) * 65536.0) as i64;
+    for d in dst.chunks_exact_mut(4) {
+        let x = (sx >> 16) as usize;
+        sx += step;
+        if x < w {
+            d.copy_from_slice(&src[x * 4..x * 4 + 4]);
+        }
+    }
 }
 
 /// Hora no relógio dos eventos do kernel.
@@ -562,8 +626,12 @@ struct Ui {
     napped: bool,
     /// Círculo que segue o dedo no bloqueio: centro, raio e opacidade
     ring: Option<(f32, f32, f32, f32)>,
+    spark: spark::Spark,
+    charm: charm::Charm,
     /// Lado para onde o bloqueio sai; 0 é para cima
     side: f32,
+    /// De onde abre o círculo ao desbloquear
+    eye: (f32, f32),
     /// Cursor do rato ou do comando, se foi usado há pouco
     cursor: Option<((f32, f32), Instant)>,
     last_tap: Option<(Instant, (f32, f32))>,
@@ -603,6 +671,8 @@ struct Ui {
     menu_l: Option<Pixmap>,
     splash: Option<Splash>,
     splash_l: Option<Pixmap>,
+    /// A lua desenhada já é a cheia
+    splash_done: bool,
     /// O ecrã está a fechar-se (vai apagar) ou a acordar, e desde quando
     closing: Option<Closing>,
     lit: Option<Instant>,
@@ -663,7 +733,10 @@ impl Ui {
             nap_at: Instant::now(),
             napped: false,
             ring: None,
+            spark: spark::Spark::new(),
+            charm: charm::Charm::new(),
             side: 0.0,
+            eye: (195.0, 400.0),
             cursor: None,
             last_tap: None,
             pad_zones: Vec::new(),
@@ -691,6 +764,7 @@ impl Ui {
             menu_l: None,
             splash: None,
             splash_l: None,
+            splash_done: false,
             closing: None,
             lit: None,
             night: 0.0,
@@ -804,7 +878,7 @@ impl Ui {
         if wifi > 1.0 && self.prefs.bar_wifi {
             wifi::draw_icon(c, x - 8.5 - wifi / 2.0, 21.5 - wifi / 2.0, wifi, look.level.x, ink, 0x45464e);
             // Geração do Wi-Fi, no canto livre por baixo dos arcos
-            if let Some(e) = self.wifi.status.era().filter(|_| wifi > 15.0) {
+            if let Some(e) = self.wifi.status.era().filter(|_| wifi > 15.0 && self.prefs.era) {
                 c.text(&e.to_string(), x - 8.5 + wifi / 2.0 + 0.5, 27.0, 1.0, 8.0, Bold, 0.0, ink);
             }
         }
@@ -1066,7 +1140,7 @@ impl Ui {
                 continue;
             }
             let title = match self.wifi.status.era() {
-                Some(e) if i == 0 => format!("{name} {e}"),
+                Some(e) if i == 0 && self.prefs.era => format!("{name} {e}"),
                 _ => name.to_string(),
             };
             c.text(&title, x + 52.0, y + 28.0, 0.0, 14.0, SemiBold, 0.0, fg);
@@ -1092,8 +1166,11 @@ impl Ui {
         c.pm
     }
 
-    fn draw_splash(&self, sp: &Splash) -> Pixmap {
-        let mut c = Canvas::new(self.w, (Splash::H * self.s) as usize, self.s, &self.fonts);
+    fn draw_splash(&self, sp: &Splash, old: Option<Pixmap>) -> Pixmap {
+        let mut c = match old {
+            Some(pm) => Canvas::reuse(pm, self.s, &self.fonts),
+            None => Canvas::new(self.w, (Splash::H * self.s) as usize, self.s, &self.fonts),
+        };
         // Sempre escuro, também no modo claro
         const BG: u32 = crate::BG | theme::FIXED;
         const FG: u32 = crate::FG | theme::FIXED;
@@ -1157,7 +1234,18 @@ impl Ui {
         self.back.render(self.s, &self.fonts);
         let lit = self.lit.map(|t| (t.elapsed().as_secs_f32() / WAKE).min(1.0));
         self.night = self.closing.as_ref().map(|c| c.k).or(lit).unwrap_or(0.0);
-        self.splash_l = self.splash.as_ref().map(|sp| self.draw_splash(sp));
+        match self.splash.take() {
+            None => (self.splash_l, self.splash_done) = (None, false),
+            Some(sp) => {
+                // Depois de cheia, a lua já não muda: não se volta a desenhar
+                if !(self.splash_done && self.splash_l.is_some()) {
+                    let old = self.splash_l.take();
+                    self.splash_l = Some(self.draw_splash(&sp, old));
+                    self.splash_done = sp.end.is_none() && sp.t >= Splash::FULL;
+                }
+                self.splash = Some(sp);
+            }
+        }
         if self.menu.pos > 0.0 && self.menu_l.is_none() {
             self.menu_l = Some(self.draw_menu());
         }
@@ -1166,6 +1254,16 @@ impl Ui {
         }
         if self.lock.pos > 0.0 && self.lock_l.is_none() {
             self.lock_l = Some(self.draw_lock());
+        }
+        if self.lock.pos > 0.0 && matches!(self.prefs.gesture, MOON | CAT) {
+            if self.charm.cat != (self.prefs.gesture == CAT) {
+                self.charm.cat = self.prefs.gesture == CAT;
+                self.charm.forget();
+            }
+            self.charm.render(self.s, &self.fonts);
+        }
+        if self.lock.pos > 0.0 && self.prefs.gesture == RAYS && !self.spark.ready() {
+            self.spark.prepare(self.s);
         }
         if self.pad.pos > 0.0 && self.pad_l.is_none() {
             self.pad_l = Some(self.draw_pad());
@@ -1204,16 +1302,21 @@ impl Ui {
         if self.off {
             return false;
         }
-        if self.lock.open && self.prefs.pin.is_some() && self.haze_l.is_none() {
+        if self.lock_l.is_none() {
+            self.lock_l = Some(self.draw_lock());
+        } else if self.lock.open && self.prefs.gesture == RAYS && !self.spark.ready() {
+            self.spark.prepare(self.s);
+        } else if self.lock.open && self.prefs.pin.is_some() && self.haze_l.is_none() {
             self.haze_l = Some(self.draw_haze());
+        } else if self.lock.open && self.win.pos > 0.0 && self.win_l.is_none() {
+            // A app aberta por baixo do bloqueio é o que aparece ao abrir
+            self.win_l = Some(self.draw_win());
         } else if self.home_l.is_none() {
             self.home_l = Some(self.draw_home());
         } else if self.drawer_l.is_none() {
             self.draw_drawer();
         } else if self.qs_l.is_none() {
             self.qs_l = Some(self.draw_qs());
-        } else if self.lock_l.is_none() {
-            self.lock_l = Some(self.draw_lock());
         } else if self.menu_l.is_none() {
             self.menu_l = Some(self.draw_menu());
         } else if self.rec_l.is_none() {
@@ -1310,9 +1413,17 @@ impl Ui {
                 }
                 return;
             }
-            for (i, d) in dst.iter_mut().enumerate() {
-                let v = src.map_or(bg[i % 4], |s| s[i]) as u32;
-                *d = ((v * k + *d as u32 * (256 - k)) >> 8) as u8;
+            match src {
+                Some(s) => blend(dst, s, k as u16),
+                // Fora da faixa da lua é só escurecer até à cor do fundo
+                None => {
+                    let (add, k) = (bg.map(|b| b as u16 * k as u16), 256 - k as u16);
+                    for d in dst.chunks_exact_mut(4) {
+                        for c in 0..4 {
+                            d[c] = ((d[c] as u16 * k + add[c]) >> 8) as u8;
+                        }
+                    }
+                }
             }
         }
     }
@@ -1331,7 +1442,10 @@ impl Ui {
             };
             let half = dst.len() / 8 * 4;
             let src = &top.data()[y * dst.len()..(y + 1) * dst.len()];
-            over(&mut dst[..half], &src[..half], (show.max(self.qs.pos) * 256.0) as u32);
+            // A bateria em barra ocupa a linha toda: não vai com a hora
+            let line = self.prefs.battery == battery::BAR && y as f32 >= 38.0 * self.s;
+            let k = if line { 1.0 } else { show.max(self.qs.pos) };
+            over(&mut dst[..half], &src[..half], (k * 256.0) as u32);
             over(&mut dst[half..], &src[half..], 256);
             // Os avisos encostam à margem quando a hora não está lá
             let show = show.max(self.qs.pos).clamp(0.0, 1.0);
@@ -1376,6 +1490,14 @@ impl Ui {
         let at = y * dst.len()..(y + 1) * dst.len();
         dst.copy_from_slice(&self.lock_l.as_ref().expect("camada por preparar").data()[at.clone()]);
         self.ring_row(y, dst);
+        if self.prefs.gesture == WATER {
+            self.spark.water_row(y, dst, self.lock_l.as_ref().expect("camada por preparar").data(), self.s);
+        } else {
+            self.spark.row(y, dst, self.s);
+        }
+        if matches!(self.prefs.gesture, MOON | CAT) {
+            self.charm.row(y, dst, self.charm_at(), self.s);
+        }
         if self.pad.pos > 0.0 {
             // Primeiro o fundo desfoca-se e leva o relógio, depois sobem as teclas
             let p = self.pad.pos;
@@ -1394,32 +1516,25 @@ impl Ui {
     /// baixo cresce até ao lugar. Segue o dedo, porque só depende da posição.
     fn unlock_row(&self, y: usize, dst: &mut [u8], under: impl Fn(usize, &mut [u8])) {
         let p = self.lock.pos;
+        if self.prefs.gesture > SIDE {
+            return self.open_row(y, dst, under);
+        }
         let bg = theme::map(BG).to_le_bytes();
         let bg = [bg[0], bg[1], bg[2], 255];
         let clear = |d: &mut [u8]| d.chunks_exact_mut(4).for_each(|d| d.copy_from_slice(&bg));
         clear(dst);
-        let mut src = vec![0; dst.len()];
+        let mut src = spare(dst.len());
 
         let show = ((1.0 - p) * 1.7 - 0.25).clamp(0.0, 1.0);
         let zoom = 1.0 - 0.16 * p;
-        let (mid, center) = (self.hpx as f32 / 2.0, self.w as f32 / 2.0);
+        let mid = self.hpx as f32 / 2.0;
         let sy = (y as f32 + 0.5 - mid) / zoom + mid;
         if show > 0.0 && sy >= 0.0 && (sy as usize) < self.hpx {
             under(sy as usize, &mut src);
-            let k = (show * 256.0) as u32;
-            // Vírgula fixa 16.16: uma soma por píxel
-            let step = (65536.0 / zoom) as i64;
-            let mut sx = (((0.5 - center) / zoom + center) * 65536.0) as i64;
-            for d in dst.chunks_exact_mut(4) {
-                let x = sx >> 16;
-                sx += step;
-                if x >= 0 && (x as usize) < self.w {
-                    let s = &src[x as usize * 4..][..4];
-                    for c in 0..3 {
-                        d[c] = ((s[c] as u32 * k + d[c] as u32 * (256 - k)) >> 8) as u8;
-                    }
-                }
-            }
+            let mut big = spare(dst.len());
+            clear(&mut big);
+            stretch(&mut big, &src, zoom);
+            blend(dst, &big, (show * 256.0) as u16);
         }
 
         let k = ((1.0 - (1.0 - p) * 2.0).clamp(0.0, 1.0) * 256.0) as u32;
@@ -1434,8 +1549,112 @@ impl Ui {
         let from = y + ((1.0 - p) * self.hpx as f32) as usize;
         if k > 0 {
             if from < self.hpx { self.lock_row(from, &mut src) } else { clear(&mut src) }
-            for (d, s) in dst.iter_mut().zip(&src) {
-                *d = ((*s as u32 * k + *d as u32 * (256 - k)) >> 8) as u8;
+            blend(dst, &src, k as u16);
+        }
+    }
+
+    /// A saída própria de cada forma de desbloquear. `q` vai de 0, bloqueado, a 1.
+    fn open_row(&self, y: usize, dst: &mut [u8], under: impl Fn(usize, &mut [u8])) {
+        let q = 1.0 - self.lock.pos.clamp(0.0, 1.0);
+        let (w, h) = (self.w as f32, self.hpx as f32);
+        // Linhas todas tapadas ou todas abertas: basta pintar um dos lados
+        let radial = matches!(self.prefs.gesture, HOLD | CIRCLE | CAT);
+        if radial || matches!(self.prefs.gesture, RAYS | COLORS | MOON | WATER) {
+            let far = self.eye.0.max(390.0 - self.eye.0).hypot(self.eye.1.max(self.h - self.eye.1));
+            let (inner, outer) = if radial { (q * far - 2.0, q * far) } else { spark::edge(self.eye, q, 390.0, self.h) };
+            let dy = (y as f32 + 0.5) / self.s - self.eye.1;
+            if dy.abs() > outer + 1.0 {
+                return self.lock_row(y, dst);
+            }
+            if self.eye.0.max(390.0 - self.eye.0).hypot(dy) < inner - 1.0 {
+                return under(y, dst);
+            }
+        }
+        let mut lock = spare(dst.len());
+        under(y, dst);
+        match self.prefs.gesture {
+            HOLD | CIRCLE | CAT => {
+                // Raio até ao canto mais longe; a borda tem um fio de luz
+                let (cx, cy) = (self.eye.0 * self.s, self.eye.1 * self.s);
+                let far = cx.max(w - cx).hypot(cy.max(h - cy));
+                let (r, dy) = (q * far, y as f32 + 0.5 - cy);
+                let half = (r * r - dy * dy).max(0.0).sqrt();
+                let (a, b) = ((cx - half).max(0.0) as usize * 4, ((cx + half).max(0.0) as usize).min(self.w) * 4);
+                self.lock_row(y, &mut lock);
+                if a >= b {
+                    return dst.copy_from_slice(&lock);
+                }
+                dst[..a].copy_from_slice(&lock[..a]);
+                dst[b..].copy_from_slice(&lock[b..]);
+                let thin = (r - 1.5 * self.s).max(0.0);
+                let hole = (thin * thin - dy * dy).max(0.0).sqrt();
+                let glow = ((1.0 - q) * 90.0) as u8;
+                for x in (a / 4..b / 4).filter(|&x| (x as f32 + 0.5 - cx).abs() >= hole) {
+                    dst[x * 4..x * 4 + 3].iter_mut().for_each(|c| *c = c.saturating_add(glow));
+                }
+            }
+            NEARER => {
+                let zoom = 1.0 + 0.5 * q;
+                let sy = (y as f32 + 0.5 - h / 2.0) / zoom + h / 2.0;
+                let k = (1.0 - q * 1.3).clamp(0.0, 1.0);
+                if k > 0.0 {
+                    let mut src = spare(dst.len());
+                    self.lock_row(sy as usize, &mut src);
+                    stretch(&mut lock, &src, zoom);
+                    blend(dst, &lock, (k * 256.0) as u16);
+                }
+            }
+            ZIP => {
+                self.lock_row(y, &mut lock);
+                // Posição do cursor do fecho; acima dele, o ecrã afasta-se
+                let (py, at) = (y as f32 / self.s, q * (self.h + ZIP_MORE));
+                let half = ((at - py).max(0.0) * 0.42).min(196.0);
+                let (mid, by) = (self.w / 2, ((half * self.s) as usize).min(self.w / 2));
+                dim(&mut dst[(mid - by) * 4..(mid + by) * 4], 0.55 + 0.45 * q.min(0.5) * 2.0);
+                dst[..(mid - by) * 4].copy_from_slice(&lock[by * 4..mid * 4]);
+                let n = self.w - mid - by;
+                dst[(mid + by) * 4..].copy_from_slice(&lock[mid * 4..(mid + n) * 4]);
+                // Dentes, desencontrados de um lado e do outro
+                let show = (q * 25.0).min(1.0);
+                let metal = |k: f32| {
+                    let v = (150.0 + 80.0 * k) * show;
+                    [v * 0.94, v * 0.98, v]
+                };
+                let mut bar = |a: f32, b: f32, k: f32| {
+                    let px = |x: f32| ((x * self.s).max(0.0) as usize).min(self.w);
+                    for p in dst[px(a) * 4..px(b).max(px(a)) * 4].chunks_exact_mut(4) {
+                        for (d, m) in p.iter_mut().zip(metal(k)) {
+                            *d = (*d as f32 * (1.0 - show) + m) as u8;
+                        }
+                    }
+                };
+                if half < 195.0 {
+                    let step = (py / 5.0) as i32 % 2 == 0 && py % 5.0 < 4.0;
+                    let other = (py / 5.0) as i32 % 2 != 0 && py % 5.0 < 4.0;
+                    bar(195.0 - half - 3.0, 195.0 - half + if step { 5.0 } else { -1.0 }, 0.35);
+                    bar(195.0 + half - if other { 5.0 } else { -1.0 }, 195.0 + half + 3.0, 0.35);
+                }
+                // O cursor e a pega
+                let d = py - at;
+                if (-6.0..16.0).contains(&d) {
+                    let w = 11.0 - 0.25 * d.max(0.0);
+                    bar(195.0 - w, 195.0 + w, 0.9);
+                } else if (16.0..46.0).contains(&d) {
+                    bar(190.0, 200.0, if (22.0..40.0).contains(&d) { 0.2 } else { 0.75 });
+                }
+            }
+            g @ (RAYS | COLORS | MOON | WATER) => {
+                self.lock_row(y, &mut lock);
+                let kind = match g {
+                    COLORS => spark::Kind::Colors,
+                    WATER => spark::Kind::Water,
+                    _ => spark::Kind::Rays,
+                };
+                spark::open_row(kind, y, dst, &lock, self.eye, q, self.h, self.s);
+            }
+            _ => {
+                self.lock_row(y, &mut lock);
+                blend(dst, &lock, ((1.0 - q) * 256.0) as u16);
             }
         }
     }
@@ -1604,6 +1823,7 @@ impl Ui {
         self.plane_due = self.on[PLANE];
         self.slots = self.prefs.slots;
         self.bright = self.prefs.bright;
+        self.volume = self.prefs.volume as i32;
         if !self.off {
             self.light.set(Some(self.bright));
         }
@@ -1707,6 +1927,10 @@ impl Ui {
     /// O gesto do bloqueio está feito: pede o código ou abre.
     fn unlock(&mut self) {
         self.ring = None;
+        self.spark.leave();
+        if let Some(p) = self.press.as_ref().filter(|_| !matches!(self.prefs.gesture, CIRCLE | MOON | CAT)) {
+            self.eye = p.at;
+        }
         if self.prefs.pin.is_some() {
             self.pad.go(true);
         } else {
@@ -1720,8 +1944,37 @@ impl Ui {
             && self.press.as_ref().is_some_and(|p| p.hit == Hit::Lock)
     }
 
+    /// Meio da lua ou do gatinho.
+    fn charm_at(&self) -> (f32, f32) {
+        charm::Charm::center(self.h, self.prefs.place == 2)
+    }
+
+    /// Lua cheia ou gatinho contente: abre sem esperar que o dedo levante.
+    fn check_charm(&mut self) {
+        if self.charm.k >= 1.0 && self.lock.open && !self.pad.open {
+            self.press = None;
+            self.eye = self.charm_at();
+            self.charm.leave();
+            self.vibrate(25);
+            self.unlock();
+        }
+    }
+
+    /// Nas formas com luz, acende-a debaixo do dedo.
+    fn shine(&mut self, p: (f32, f32)) {
+        match self.prefs.gesture {
+            RAYS => self.spark.touch(spark::Kind::Rays, p),
+            COLORS => self.spark.touch(spark::Kind::Colors, p),
+            WATER => self.spark.touch(spark::Kind::Water, p),
+            _ => {}
+        }
+    }
+
     /// Dedo a arrastar no bloqueio.
     fn drag_lock(&mut self, start: (f32, f32), dx: f32, dy: f32) {
+        let far = dx.hypot(dy);
+        self.eye = if self.prefs.gesture == CIRCLE { start } else { (start.0 + dx, start.1 + dy) };
+        self.shine(self.eye);
         let done = match self.prefs.gesture {
             0 => {
                 self.side = 0.0;
@@ -1732,15 +1985,32 @@ impl Ui {
                 dx.abs() / 390.0
             }
             CIRCLE => {
-                let r = dx.hypot(dy);
-                self.ring = Some((start.0, start.1, r.max(1.0), (r / 60.0).min(1.0)));
+                if self.prefs.pin.is_some() {
+                    self.ring = Some((start.0, start.1, far.max(1.0), (far / 60.0).min(1.0)));
+                    return;
+                }
+                // O buraco tem o tamanho do arrasto
+                far / start.0.max(390.0 - start.0).hypot(start.1.max(self.h - start.1))
+            }
+            NEARER => far / 420.0,
+            ZIP => dy.max(0.0) / (self.h + ZIP_MORE),
+            MOON | CAT => {
+                let mid = self.charm_at();
+                if self.charm.stroke(start, (start.0 + dx, start.1 + dy), mid) {
+                    self.vibrate(12);
+                }
                 return;
             }
             _ => return,
         };
         if self.prefs.pin.is_some() {
             // Com código, por trás do bloqueio só aparece o teclado
-            self.pad.drag(done * if self.prefs.gesture == SIDE { 1.8 } else { self.h / 300.0 });
+            let more = match self.prefs.gesture {
+                SIDE => 1.8,
+                ZIP => (self.h + ZIP_MORE) / 300.0,
+                _ => self.h / 300.0,
+            };
+            self.pad.drag(done * more);
         } else {
             self.lock.drag(1.0 - done);
         }
@@ -1752,17 +2022,20 @@ impl Ui {
             return self.pad.go(dy < 60.0);
         }
         self.ring = None;
+        self.spark.leave();
+        self.charm.leave();
         let done = match self.prefs.gesture {
             0 => dy < -60.0,
             SIDE => dx.abs() > 70.0,
-            CIRCLE => dx.hypot(dy) > 90.0,
-            HOLD => false,
-            _ => {
+            ZIP => dy > 140.0,
+            CIRCLE | NEARER | RAYS | COLORS | WATER => dx.hypot(dy) > 90.0,
+            TWICE => {
                 let near = |t: &(Instant, (f32, f32))| t.0.elapsed() < Duration::from_millis(450) && (t.1.0 - p.at.0).hypot(t.1.1 - p.at.1) < 70.0;
                 let twice = tap && self.last_tap.as_ref().is_some_and(near);
                 self.last_tap = (tap && !twice).then(|| (Instant::now(), p.at));
                 twice
             }
+            _ => false,
         };
         if done {
             self.unlock();
@@ -1921,6 +2194,7 @@ impl Ui {
 
     fn change_volume(&mut self, up: bool) {
         self.volume = (self.volume + if up { 1 } else { -1 }).clamp(0, VOLUME_STEPS);
+        self.tick_volume();
         if self.qs.open {
             // A barra já está à vista: a ilha só repetia
             self.qs_l = None;
@@ -1928,6 +2202,25 @@ impl Ui {
         }
         let level = self.volume as f32 / VOLUME_STEPS as f32;
         self.island.show(island::Notice { icon: self.speaker(), name: "Volume".into(), kind: Kind::Level(level) });
+    }
+
+    /// Um toque curto para se ouvir o nível; o silêncio cala-o.
+    fn tick_volume(&self) {
+        if self.on[QUIET] || self.volume == 0 {
+            return;
+        }
+        let msg = self.volume.to_string();
+        let _ = std::os::unix::net::UnixDatagram::unbound().and_then(|s| {
+            s.set_nonblocking(true)?;
+            s.send_to(msg.as_bytes(), "/run/som.sock")
+        });
+    }
+
+    fn save_volume(&mut self) {
+        if self.prefs.volume as i32 != self.volume {
+            self.prefs.volume = self.volume as u8;
+            self.prefs.save();
+        }
     }
 
     fn announce(&mut self, icon: &'static str, name: &str, kind: Kind) {
@@ -2352,6 +2645,7 @@ impl Ui {
         self.pad.drag(0.0);
         self.lock.go(true);
         self.lock.drag(1.0);
+        self.charm.clear();
     }
 
     /// Quanto falta para o ecrã se apagar sozinho.
@@ -2475,6 +2769,8 @@ impl Ui {
                 self.volume_key = down.then(|| (up, Instant::now() + Duration::from_millis(450)));
                 if down {
                     self.change_volume(up);
+                } else {
+                    self.save_volume();
                 }
             }
             Event::Down(x, y, time) => {
@@ -2492,6 +2788,10 @@ impl Ui {
                 match hit {
                     Hit::Trace => self.trace(Some(p)),
                     Hit::Lock if !self.pad.open => {
+                        self.shine(p);
+                        if matches!(self.prefs.gesture, MOON | CAT) {
+                            self.charm.press(p);
+                        }
                         self.ready_pad();
                     }
                     Hit::Slot(i) if self.edit.is_none() => self.preload(self.slots[i]),
@@ -2617,6 +2917,10 @@ impl Ui {
                 self.drop_lock(&p, dx, dy, tap);
             }
             Hit::Trace => self.trace(None),
+            Hit::Slider(1) => {
+                self.tick_volume();
+                self.save_volume();
+            }
             Hit::Slider(_) => {
                 self.prefs.bright = self.bright;
                 self.prefs.save();
@@ -2862,6 +3166,17 @@ impl Ui {
         if let Some(sp) = &mut self.splash {
             sp.step();
         }
+        // Antes de a lua se desfazer, com ela cheia e parada, desenha-se tudo
+        // o que vem a seguir: assim o fade não tem de esperar por nada
+        if let Some(t) = self.splash.as_ref().filter(|sp| sp.end.is_none()).map(|sp| sp.t) {
+            let still = Splash::FULL..Splash::FULL + 0.3;
+            let waited = self.look.born.elapsed().as_secs_f32() > 4.5;
+            if still.contains(&t) && !waited && (!self.loaded || self.prepare_ahead()) {
+                if let Some(sp) = &mut self.splash {
+                    sp.t = Splash::FULL;
+                }
+            }
+        }
         if let Some(sp) = self.splash.take_if(|sp| sp.t >= sp.length()) {
             splash = true;
             if let Some(cmd) = sp.end {
@@ -2900,7 +3215,13 @@ impl Ui {
         if show != self.pill.open {
             self.pill.go(show);
         }
-        let d = e | self.pill.tick() | self.pad.tick() | self.lock.tick() | self.menu.tick() | self.rec.tick() | self.recents.tick() | self.island.tick() | self.back.tick();
+        if self.press.is_none() {
+            // O toque pode perder-se, por exemplo ao apagar o ecrã
+            self.spark.leave();
+            self.charm.leave();
+        }
+        self.check_charm();
+        let d = e | self.charm.tick() | self.spark.tick() | self.pill.tick() | self.pad.tick() | self.lock.tick() | self.menu.tick() | self.rec.tick() | self.recents.tick() | self.island.tick() | self.back.tick();
         // Tapada pela app que se escolheu, a multitarefa já não faz falta
         if self.win.anim.is_none() && self.press.is_none() {
             self.recents.set_ghost(None);
@@ -2940,7 +3261,7 @@ impl Ui {
     }
 
     fn animating(&self) -> bool {
-        self.holding() || self.pad.anim.is_some() || self.pill.anim.is_some() || self.splash.is_some() || self.closing.is_some() || self.lit.is_some() || self.drawer.anim.is_some() || self.win.anim.is_some() || self.qs.anim.is_some() || self.lock.anim.is_some() || self.menu.anim.is_some()
+        self.holding() || self.spark.moving() || self.charm.moving() || self.pad.anim.is_some() || self.pill.anim.is_some() || self.splash.is_some() || self.closing.is_some() || self.lit.is_some() || self.drawer.anim.is_some() || self.win.anim.is_some() || self.qs.anim.is_some() || self.lock.anim.is_some() || self.menu.anim.is_some()
             || self.rec.anim.is_some() || self.recents.moving() || self.look.moving || self.island.moving() || !self.back.out.still()
     }
 }
@@ -2980,6 +3301,75 @@ impl Stats {
     }
 }
 
+/// Mede cada animação, quadro a quadro, sem mexer em nada do que está guardado.
+fn bench(ui: &mut Ui, screen: &mut display::Display) {
+    const N: usize = 20;
+    let keep = (ui.prefs.gesture, ui.lock.pos, ui.lock.open, ui.drawer.pos, ui.qs.pos, ui.eye);
+    let mut out = String::from("cena        pintar + mostrar, ms; pior\n");
+    let scenes = ["parado", "lista", "painel", "lua", "abre:0", "abre:3", "abre:5", "abre:6", "abre:10", "dedo:6", "dedo:7", "dedo:9", "dedo:11"];
+    for name in scenes {
+        let mut line = format!("{name:9}");
+        let (mut paint, mut show, mut worst) = (0.0, 0.0, 0f32);
+        let (kind, g) = name.split_once(':').unwrap_or((name, "0"));
+        ui.prefs.gesture = g.parse().unwrap_or(0);
+        ui.lock_l = None;
+        for i in 0..=N {
+            let k = i as f32 / N as f32;
+            (ui.lock.pos, ui.drawer.pos, ui.qs.pos) = (0.0, 0.0, 0.0);
+            match kind {
+                "lua" => {
+                    let mut sp = Splash::new(None);
+                    sp.t = sp.length() - 0.4 * (1.0 - k);
+                    (ui.lock.pos, ui.splash) = (1.0, Some(sp));
+                }
+                "lista" => ui.drawer.pos = k,
+                "painel" => ui.qs.pos = k,
+                "abre" => (ui.lock.pos, ui.eye) = (1.0 - k, (195.0, 500.0)),
+                "dedo" => {
+                    ui.lock.pos = 1.0;
+                    let p = (120.0 + 150.0 * k, 480.0 + 60.0 * k);
+                    ui.shine(p);
+                    ui.spark.tick();
+                    ui.charm.stroke((120.0, 480.0), p, p);
+                }
+                _ => {}
+            }
+            let t = Instant::now();
+            ui.prepare();
+            let ready = t.elapsed().as_secs_f32() * 1e3;
+            if screen.present(|y, line| ui.paint_row(y, line)).is_err() {
+                return;
+            }
+            // O primeiro só prepara as camadas
+            if i > 0 {
+                let (p, s) = (ready + screen.cost.0, screen.cost.1);
+                (paint, show, worst) = (paint + p, show + s, worst.max(p + s));
+            }
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        ui.spark.leave();
+        ui.splash = None;
+        line += &format!("  {:5.1} +{:4.1}; {:4.1}", paint / N as f32, show / N as f32, worst);
+        out += &(line + "\n");
+        for _ in 0..80 {
+            ui.spark.tick();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    (ui.prefs.gesture, ui.lock.pos, ui.lock.open, ui.drawer.pos, ui.qs.pos, ui.eye) = keep;
+    ui.charm.clear();
+    ui.lock_l = None;
+    #[cfg(target_arch = "aarch64")]
+    {
+        // Uma soma por ciclo: dá a velocidade a que o processador corre
+        let (t, mut n) = (Instant::now(), 50_000_000u64);
+        unsafe { std::arch::asm!("2: subs {n}, {n}, #1", "b.ne 2b", n = inout(reg) n) };
+        let _ = n;
+        out += &format!("processador: {:.0} MHz\n", 50.0 / t.elapsed().as_secs_f32());
+    }
+    let _ = std::fs::write("/tmp/medidas", out);
+}
+
 fn main() {
     hw::use_fast_cores();
     unsafe { libc::signal(libc::SIGUSR1, on_demo as extern "C" fn(libc::c_int) as libc::sighandler_t) };
@@ -3009,21 +3399,14 @@ fn main() {
         ui.splash = Some(Splash::new(None));
     }
     let mut stats = Stats::default();
-    let mut demo = 0;
     let mut scanned = Instant::now();
     let mut redraw = true;
     let mut first = true;
     loop {
         let started = Instant::now();
-        // Demonstração: abre e fecha a lista, para medir sem dedos
         if DEMO.swap(false, Ordering::Relaxed) {
-            demo = 6;
-            ui.lock.drag(0.0);
-            ui.lock.open = false;
-        }
-        if demo > 0 && !ui.animating() {
-            demo -= 1;
-            ui.drawer.go(demo % 2 == 1);
+            bench(&mut ui, &mut screen);
+            redraw = true;
         }
         let shown = ui.tick() || redraw;
         if shown {
@@ -3043,7 +3426,7 @@ fn main() {
                 eprintln!("[ui] captura: {e}");
             }
         }
-        let wait = if ui.animating() || demo > 0 || input.steering() {
+        let wait = if ui.animating() || input.steering() {
             FRAME.saturating_sub(started.elapsed())
         } else if ui.press.is_none() && ui.prepare_ahead() {
             stats.finish();

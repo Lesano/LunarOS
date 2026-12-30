@@ -123,31 +123,55 @@ pub fn bar(v: &mut View, s: &Settings, power: Option<(u8, bool)>) {
         v.c.icon(crate::TOGGLES[crate::TORCH].1, x, y - 7.0, 14.0, ink);
     }
     let (level, cable) = power.unwrap_or((65, false));
-    let left = battery::draw(v.c, 356.0, y, level, cable as u8 as f32, s.battery, s.percent, ink) - 7.0;
+    let left = if s.battery == battery::BAR {
+        // A linha vai de ponta a ponta do ecrã: aqui, só da amostra
+        v.c.rect(36.0, 180.0, 318.0, 2.0, 1.0, LINE);
+        v.c.rect(36.0, 180.0, 3.18 * level as f32, 2.0, 1.0, ink);
+        let n = level.to_string();
+        if s.percent {
+            v.c.text(&n, 356.0, y, 1.0, 12.0, SemiBold, 0.0, ink);
+        }
+        356.0 - if s.percent { n.len() as f32 * 7.6 + 7.0 } else { 0.0 }
+    } else {
+        battery::draw(v.c, 356.0, y, level, cable as u8 as f32, s.battery, s.percent, ink) - 7.0
+    };
     if s.bar_wifi {
         crate::wifi::draw_icon(v.c, left - 17.0, y - 9.0, 17.0, 3.0, ink, 0x45464e);
+        if s.era {
+            v.c.text("5", left + 0.5, y + 4.5, 1.0, 8.0, Bold, 0.0, ink);
+        }
     }
 
+    const W: f32 = 83.5;
     for (i, name) in battery::STYLES.iter().enumerate() {
-        let (x, y) = (16.0 + (i % 2) as f32 * 183.0, 196.0 + (i / 2) as f32 * 92.0);
-        v.c.rect(x, y, 175.0, 84.0, 22.0, SURFACE);
+        let (x, y) = (16.0 + (i % 4) as f32 * 91.5, 196.0 + (i / 4) as f32 * 92.0);
+        v.c.rect(x, y, W, 84.0, 22.0, SURFACE);
         if i == s.battery as usize {
-            v.c.outline(x, y, 175.0, 84.0, 22.0, 2.0, theme::accent());
+            v.c.outline(x, y, W, 84.0, 22.0, 2.0, theme::accent());
         }
-        // Normal e a carregar, ampliadas
-        const ZOOM: f32 = 1.5;
-        let real = v.c.s;
-        v.c.s = real * ZOOM;
-        for (right, k) in [(x + 76.0, 0.0), (x + 150.0, 1.0)] {
-            battery::draw(v.c, right / ZOOM, (y + 32.0) / ZOOM, 65, k, i as u8, s.percent, ink);
+        let mid = x + W / 2.0;
+        match i as u8 {
+            battery::BAR => {
+                v.c.rect(mid - 26.0, y + 31.0, 52.0, 3.0, 1.5, LINE);
+                v.c.rect(mid - 26.0, y + 31.0, 34.0, 3.0, 1.5, ink);
+            }
+            battery::NONE => v.c.icon("M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM6 6l12 12", mid - 12.0, y + 20.0, 24.0, MUTED),
+            style => {
+                // Ampliada, e ao centro qualquer que seja a largura
+                const ZOOM: f32 = 1.4;
+                let real = v.c.s;
+                v.c.s = real * ZOOM;
+                let half = [14.5, if s.percent { 14.5 } else { 5.5 }, 9.0, 13.8, 14.0, 0.0, if s.percent { 19.0 } else { 4.8 }][i];
+                battery::draw(v.c, mid / ZOOM + half, (y + 32.0) / ZOOM, 65, 0.0, style, s.percent, ink);
+                v.c.s = real;
+            }
         }
-        v.c.s = real;
-        v.c.text(name, x + 87.5, y + 66.0, 0.5, 13.0, SemiBold, 0.0, FG);
-        v.zone([x, y, 175.0, 84.0], Act::Battery(i as u8));
+        v.c.text(name, x + W / 2.0, y + 66.0, 0.5, 12.5, SemiBold, 0.0, FG);
+        v.zone([x, y, W, 84.0], Act::Battery(i as u8));
     }
     let mut y = 380.0;
     // No estilo de texto não sobrava nada sem o número
-    if s.battery != battery::TEXT {
+    if s.battery != battery::TEXT && s.battery != battery::NONE {
         switch(v, y, "Percentagem da bateria", s.percent, Act::Percent);
         y += 68.0;
     }
@@ -155,8 +179,10 @@ pub fn bar(v: &mut View, s: &Settings, power: Option<(u8, bool)>) {
     v.c.text("Hora", 34.0, y + 25.0, 0.0, 16.0, SemiBold, 0.0, FG);
     chips(v, y + 44.0, &["Só nas apps", "Sempre", "Nunca"], s.hour, Act::Hour);
     y += 104.0;
+    let now = if !s.bar_wifi { 2 } else if s.era { 0 } else { 1 };
+    choice(v, y, "Ícone do Wi-Fi", &["Com número", "Sem número", "Nenhum"], now, Act::BarWifi);
+    y += 100.0;
     for (name, on, act) in [
-        ("Ícone do Wi-Fi", s.bar_wifi, Act::BarWifi),
         ("Avisos do que está ligado", s.notices, Act::Notices),
         ("Usar a cor de destaque", s.tint, Act::Tint),
     ] {

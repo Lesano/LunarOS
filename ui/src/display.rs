@@ -4,6 +4,10 @@ use drm::buffer::{Buffer, DrmFourcc};
 use drm::control::{connector, dumbbuffer::DumbBuffer, framebuffer, ClipRect, Device as _};
 use std::fs::{File, OpenOptions};
 use std::os::fd::{AsFd, BorrowedFd};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+/// Linhas que cada núcleo leva de cada vez
+const BAND: usize = 24;
 
 struct Card(File);
 impl AsFd for Card {
@@ -19,8 +23,21 @@ pub struct Display {
     card: Card,
     buf: DumbBuffer,
     fb: framebuffer::Handle,
+    pool: crate::pool::Pool,
+    /// O que está no ecrã, em memória rápida, para só copiar o que muda
+    shown: Vec<u8>,
+    /// Milissegundos a pintar e a mostrar o último quadro
+    pub cost: (f32, f32),
     pub w: usize,
     pub h: usize,
+}
+
+/// Diz se duas linhas diferem. A comparação da musl vai byte a byte e
+/// demorava mais do que pintar; em blocos, o processador faz 16 de cada vez.
+fn differ(a: &[u8], b: &[u8]) -> bool {
+    let (x, y) = (a.chunks_exact(240), b.chunks_exact(240));
+    let rest = x.remainder() != y.remainder();
+    rest || x.zip(y).any(|(x, y)| x.iter().zip(y).fold(0, |o, (p, q)| o | (p ^ q)) != 0)
 }
 
 impl Display {
@@ -58,7 +75,7 @@ impl Display {
                     .map_err(s)?;
                 let fb = card.add_framebuffer(&buf, 24, 32).map_err(s)?;
                 card.set_crtc(crtc, Some(fb), (0, 0), &[con.handle()], Some(mode)).map_err(s)?;
-                return Ok(Self { card, buf, fb, map: None, w: w as usize, h: h as usize });
+                return Ok(Self { card, buf, fb, map: None, pool: crate::pool::Pool::new(crate::hw::cores().saturating_sub(1).min(7)), shown: vec![], cost: (0.0, 0.0), w: w as usize, h: h as usize });
             }
         }
         Err("nenhuma tela conectada".into())
@@ -67,10 +84,13 @@ impl Display {
     /// Mostra um quadro. `paint` escreve cada linha (BGRX) direto no buffer,
     /// dividida por vários núcleos.
     pub fn present(&mut self, paint: impl Fn(usize, &mut [u8]) + Sync) -> std::io::Result<()> {
-        const THREADS: usize = 4;
+        let began = std::time::Instant::now();
         let pitch = self.buf.pitch() as usize;
         let row = self.w * 4;
-        let rows = self.h.div_ceil(THREADS);
+        let changed: Vec<AtomicBool> = (0..self.h.div_ceil(BAND)).map(|_| AtomicBool::new(false)).collect();
+        // O primeiro quadro vai inteiro
+        let whole = self.shown.is_empty();
+        self.shown.resize(row * self.h, 0);
         {
             // Fica mapeada para sempre: abri-la a cada quadro custava
             // milhares de faltas de página
@@ -85,25 +105,68 @@ impl Display {
                 }
             };
             let paint = &paint;
-            std::thread::scope(|s| {
-                for (part, mem) in map[..pitch * self.h].chunks_mut(pitch * rows).enumerate() {
-                    s.spawn(move || {
-                        // Os efeitos releem o que escrevem, e ler o buffer da
-                        // tela pode ser muito lento: monta a linha à parte
-                        let mut tmp = vec![0; row];
-                        for (i, line) in mem.chunks_mut(pitch).enumerate() {
-                            paint(part * rows + i, &mut tmp);
-                            line[..row].copy_from_slice(&tmp);
+            struct Mem(*mut u8, *mut u8);
+            unsafe impl Sync for Mem {}
+            let (mem, next, h) = (Mem(map.as_mut_ptr(), self.shown.as_mut_ptr()), AtomicUsize::new(0), self.h);
+            let (mem, changed) = (&mem, &changed);
+            self.pool.run(&|| {
+                let mut tmp = vec![0; row];
+                loop {
+                    let band = next.fetch_add(1, Ordering::Relaxed);
+                    if band * BAND >= h {
+                        break;
+                    }
+                    let mut any = whole;
+                    for y in band * BAND..((band + 1) * BAND).min(h) {
+                        paint(y, &mut tmp);
+                        // Cada faixa só é entregue a um núcleo
+                        let (to, was) = unsafe {
+                            (std::slice::from_raw_parts_mut(mem.0.add(y * pitch), row), std::slice::from_raw_parts_mut(mem.1.add(y * row), row))
+                        };
+                        if whole || differ(was, &tmp) {
+                            was.copy_from_slice(&tmp);
+                            to.copy_from_slice(&tmp);
+                            any = true;
                         }
-                    });
+                    }
+                    changed[band].store(any, Ordering::Relaxed);
                 }
             });
         }
-        let clip = ClipRect::new(0, 0, self.w as u16, self.h as u16);
-        match self.card.dirty_framebuffer(self.fb, &[clip]) {
+        let painted = began.elapsed();
+        // Faixas seguidas vão juntas
+        let mut clips: Vec<(usize, usize)> = vec![];
+        for (i, _) in changed.iter().enumerate().filter(|c| c.1.load(Ordering::Relaxed)) {
+            match clips.last_mut() {
+                Some(c) if c.1 == i => c.1 = i + 1,
+                _ => clips.push((i, i + 1)),
+            }
+        }
+        let clips: Vec<ClipRect> = clips.iter().map(|&(a, b)| ClipRect::new(0, (a * BAND) as u16, self.w as u16, (b * BAND).min(self.h) as u16)).collect();
+        if clips.is_empty() {
+            self.cost = (painted.as_secs_f32() * 1e3, 0.0);
+            return Ok(());
+        }
+        let r = self.card.dirty_framebuffer(self.fb, &clips);
+        self.cost = (painted.as_secs_f32() * 1e3, (began.elapsed() - painted).as_secs_f32() * 1e3);
+        match r {
             // Drivers que mostram a memória direto não precisam do aviso
             Err(e) if e.raw_os_error() == Some(libc::ENOSYS) => Ok(()),
             r => r,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn linhas_diferentes() {
+        let a = vec![7u8; 4321];
+        assert!(!super::differ(&a, &a.clone()));
+        for i in [0, 239, 240, 4319, 4320] {
+            let mut b = a.clone();
+            b[i] = 8;
+            assert!(super::differ(&a, &b), "{i}");
         }
     }
 }

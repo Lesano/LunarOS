@@ -19,6 +19,7 @@ log [texto]      mensagens do kernel, só as que têm o texto
 partitions       lista as partições do aparelho
 mount <nome>     abre uma partição em /mnt/<nome>, só para leitura
 storage          espaço para guardar ficheiros
+charge           bateria, corrente e carregador
 modem            o que o modem fez desde o arranque
 wifi             o que o Wi-Fi fez desde o arranque
 scan             procura redes Wi-Fi
@@ -198,6 +199,10 @@ fn execute(cmd: &str, args: &[&str]) -> io::Result<()> {
         // Não está na ajuda: é segredo
         "meow" => {
             println!("    /\\_/\\      *\n   ( o.o )  .     )\n    > ^ <        *\n  miau! a lua manda festinhas :3");
+            Ok(())
+        }
+        "charge" => {
+            println!("{}", crate::charge::status());
             Ok(())
         }
         "screen" => crate::touch::screen(),

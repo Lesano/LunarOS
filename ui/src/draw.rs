@@ -67,6 +67,49 @@ impl<'a> Canvas<'a> {
         self.pm.fill(color(hex));
     }
 
+    /// Folha pequena que representa o ecrã inteiro, com `w` por `h` de tamanho.
+    pub fn sub(&self, w: f32, h: f32) -> Canvas<'a> {
+        let px = |v: f32| (v * self.s).round().max(1.0);
+        Self::new(px(w) as usize, px(h) as usize, px(w) / 390.0, self.fonts)
+    }
+
+    /// Enche tudo com um fundo de ecrã.
+    pub fn wall(&mut self, id: u8) {
+        let light = crate::theme::light();
+        match id {
+            crate::wall::PLAIN => self.fill(crate::BG),
+            crate::wall::PURE => self.fill(crate::theme::FIXED | if light { 0xff_ffff } else { 0 }),
+            _ => {
+                let pm = crate::wall::get(id, self.pm.width() as usize, self.pm.height() as usize, light);
+                self.pm.data_mut().copy_from_slice(pm.data());
+            }
+        }
+    }
+
+    /// Cola uma imagem com cantos redondos, sem a ampliar.
+    pub fn image(&mut self, src: &Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32) {
+        let s = self.s;
+        let (x, y) = ((x * s).round(), (y * s).round());
+        let shader = Pattern::new(src.as_ref(), SpreadMode::Pad, FilterQuality::Nearest, 1.0, Transform::from_translate(x, y));
+        let paint = Paint { shader, anti_alias: true, ..Default::default() };
+        if let Some(p) = Self::rounded(x, y, w * s, h * s, r * s) {
+            self.pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+        }
+    }
+
+    /// Traço direito de pontas redondas.
+    #[allow(clippy::too_many_arguments)]
+    pub fn line(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, width: f32, hex: u32) {
+        let mut p = PathBuilder::new();
+        p.move_to(x1, y1);
+        p.line_to(x2, y2);
+        if let Some(p) = p.finish() {
+            let t = Transform::from_scale(self.s, self.s);
+            let st = Stroke { width, line_cap: LineCap::Round, ..Default::default() };
+            self.pm.stroke_path(&p, &Self::paint(hex), &st, t, None);
+        }
+    }
+
     fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
         let r = r.min(w / 2.0).min(h / 2.0);
         let k = r * 0.5523;
@@ -153,7 +196,7 @@ impl<'a> Canvas<'a> {
 
     /// Arco que começa em cima e roda como os ponteiros; `part` 1 é a volta toda.
     pub fn ring(&mut self, cx: f32, cy: f32, r: f32, width: f32, part: f32, hex: u32) {
-        let n = (part.clamp(0.0, 1.0) * 48.0).ceil() as usize;
+        let n = (part.clamp(0.0, 1.0) * (r * 2.0).max(48.0)).ceil() as usize;
         if n == 0 {
             return;
         }

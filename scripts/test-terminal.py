@@ -76,7 +76,7 @@ try:
     tap(60, dock); time.sleep(1); swipe(195, H - 11, H - 300); expect("início", home)
     write_n = lunar("cat /tmp/f")
     swipe(195, H - 11, H - 200); time.sleep(1.5); tap(75, 477); expect("a sessão continua", typing, "46-retoma")
-    write("exit\n"); expect("exit fecha a app", home)
+    write("exit\n"); expect("exit volta à lista de apps", lambda a: a(10, 2) == SHEET and a(30, 200) == SURFACE)
     log = log_file.read_bytes()
     check("sem reinícios nem erros", b"encerrado" not in log and b"panicked" not in log)
 finally:

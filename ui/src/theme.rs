@@ -9,12 +9,15 @@ static LIGHT: AtomicBool = AtomicBool::new(false);
 static ICON: AtomicU32 = AtomicU32::new(0);
 static CLOCK: AtomicU32 = AtomicU32::new(0);
 static SHAPE: AtomicU32 = AtomicU32::new(0);
+static ACCENT: AtomicU32 = AtomicU32::new(0);
 static LABELS: AtomicBool = AtomicBool::new(true);
 /// Muda a cada troca, para se deitar fora o que está desenhado
 static EPOCH: AtomicU32 = AtomicU32::new(0);
 
 /// Cor já final, que não muda com o modo
 pub const FIXED: u32 = 0x0100_0000;
+/// Cor de destaque tirada do fundo do início
+pub const AUTO: u8 = 8;
 
 /// A primeira é a cor normal do texto
 pub const COLORS: [u32; 8] =
@@ -47,12 +50,14 @@ const SWAP: [(u32, u32); 22] = [
     (0x17181e, 0xdedad0),
 ];
 
-pub fn set(light: bool, icon: u8, clock: u8, shape: u8, labels: bool) {
-    LABELS.store(labels, Relaxed);
-    LIGHT.store(light, Relaxed);
-    ICON.store(icon as u32, Relaxed);
-    CLOCK.store(clock as u32, Relaxed);
-    SHAPE.store(shape as u32, Relaxed);
+pub fn set(s: &crate::settings::Settings) {
+    LABELS.store(s.labels, Relaxed);
+    LIGHT.store(s.light, Relaxed);
+    ICON.store(s.icon as u32, Relaxed);
+    CLOCK.store(s.clock as u32, Relaxed);
+    SHAPE.store(s.shape as u32, Relaxed);
+    let accent = if s.accent == AUTO { crate::wall::ALL[s.wall_home as usize].1 } else { s.accent as usize };
+    ACCENT.store(accent as u32, Relaxed);
     EPOCH.fetch_add(1, Relaxed);
 }
 
@@ -97,6 +102,16 @@ pub fn icon() -> u32 {
 
 pub fn clock() -> u32 {
     color(CLOCK.load(Relaxed) as usize)
+}
+
+/// Cor do que está ligado ou escolhido.
+pub fn accent() -> u32 {
+    color(ACCENT.load(Relaxed) as usize)
+}
+
+/// O mesmo sobre preto, seja qual for o modo.
+pub fn accent_dark() -> u32 {
+    COLORS[ACCENT.load(Relaxed) as usize % COLORS.len()] | FIXED
 }
 
 /// Raio dos cantos dos ícones.

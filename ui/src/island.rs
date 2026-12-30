@@ -158,7 +158,7 @@ impl Island {
                 Some(_) => {
                     let len = (right - 40.0 - (left + 58.0)).max(1.0);
                     t.rect(left + 58.0, y - 3.5, len, 7.0, 3.5, 0x3a3b44 | FIXED);
-                    t.rect(left + 58.0, y - 3.5, (len * self.level.x.clamp(0.0, 1.0)).max(0.1), 7.0, 3.5, FG);
+                    t.rect(left + 58.0, y - 3.5, (len * self.level.x.clamp(0.0, 1.0)).max(0.1), 7.0, 3.5, crate::theme::accent_dark());
                     t.text(&n.state, right, y, 1.0, 14.0, SemiBold, 0.0, FG);
                 }
                 None => {

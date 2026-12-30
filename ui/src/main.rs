@@ -7,12 +7,15 @@ mod about;
 mod apps;
 mod battery;
 mod cat;
+mod charge;
 mod display;
 mod draw;
+mod face;
 mod hw;
 mod input;
 mod island;
 mod keyboard;
+mod look;
 mod pin;
 mod recents;
 mod settings;
@@ -20,6 +23,7 @@ mod spring;
 mod term;
 mod theme;
 mod terminal;
+mod wall;
 mod widgets;
 mod wifi;
 mod window;
@@ -91,6 +95,7 @@ const TOGGLES: [(&str, &str); 6] = [
 ];
 /// O modem ainda não faz chamadas nem dados: o botão fica apagado
 const MOBILE: usize = 1;
+const TORCH: usize = 3;
 
 const NOTES: usize = 5;
 const CALENDAR: usize = 6;
@@ -323,6 +328,8 @@ struct Press {
 struct Clock {
     time: String,
     date: String,
+    /// Fase da lua, de 0 a 1
+    moon: f32,
     /// Tempo até o próximo minuto
     next: Duration,
 }
@@ -333,8 +340,8 @@ fn clock() -> Clock {
         "janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro",
         "outubro", "novembro", "dezembro",
     ];
+    let now = unsafe { libc::time(std::ptr::null_mut()) };
     let tm = unsafe {
-        let now = libc::time(std::ptr::null_mut());
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&now, &mut tm);
         tm
@@ -342,6 +349,7 @@ fn clock() -> Clock {
     Clock {
         time: format!("{:02}:{:02}", tm.tm_hour, tm.tm_min),
         date: format!("{}, {} de {}", DAYS[tm.tm_wday as usize], tm.tm_mday, MONTHS[tm.tm_mon as usize]),
+        moon: face::phase(now),
         next: Duration::from_secs(60u64.saturating_sub(tm.tm_sec as u64).max(1)),
     }
 }
@@ -349,6 +357,26 @@ fn clock() -> Clock {
 /// Corta um texto comprido, com reticências.
 fn short(t: &str, max: usize) -> String {
     if t.chars().count() > max { t.chars().take(max - 1).chain(['…']).collect() } else { t.into() }
+}
+
+/// Guarda o ecrã em /tmp/ecra, a um terço do tamanho.
+fn save_shot(full_w: usize, full_h: usize, paint: impl Fn(usize, &mut [u8])) -> std::io::Result<()> {
+    let (w, h) = (full_w / 3, full_h / 3);
+    let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
+    let mut rows = vec![vec![0; full_w * 4]; 3];
+    for y in 0..h {
+        for (k, row) in rows.iter_mut().enumerate() {
+            paint(y * 3 + k, row);
+        }
+        for x in 0..w {
+            for c in [2, 1, 0] {
+                let sum: u32 = rows.iter().map(|r| (0..3).map(|i| r[(x * 3 + i) * 4 + c] as u32).sum::<u32>()).sum();
+                out.push((sum / 9) as u8);
+            }
+        }
+    }
+    std::fs::write("/tmp/ecra.novo", out)?;
+    std::fs::rename("/tmp/ecra.novo", "/tmp/ecra")
 }
 
 /// Escurece uma linha; `keep` 1 deixa-a como está.
@@ -432,6 +460,7 @@ struct Ui {
     clock: Clock,
     battery: Option<(u8, bool)>,
     meter: hw::Meter,
+    buzz: hw::Buzz,
     wifi: wifi::Page,
     term: terminal::Terminal,
     /// Tecla premida que se repete, e quando
@@ -520,6 +549,7 @@ impl Ui {
             clock: clock(),
             battery: None,
             meter: hw::Meter::default(),
+            buzz: hw::Buzz::default(),
             wifi: wifi::Page::default(),
             term: terminal::Terminal::new(w, s, hpx as f32 / s),
             repeat: None,
@@ -654,32 +684,38 @@ impl Ui {
     fn status(&self, c: &mut Canvas) {
         // O recorte da câmera do Mi 8 Lite tem 300x88 px ao centro: nestas
         // unidades vai de x=141 a x=249 e até y=32. Sobram 117 de cada lado.
-        c.text(&self.clock.time, 24.0, 22.0, 0.0, 13.0, SemiBold, 0.0, FG);
+        let ink = self.prefs.bar_ink();
+        if self.prefs.hour != settings::NEVER {
+            c.text(&self.clock.time, 24.0, 22.0, 0.0, 13.0, SemiBold, 0.0, ink);
+        }
         // Da direita para a esquerda; o que está desligado não ocupa lugar
         let mut x = 366.0;
         if let Some((level, _)) = self.battery {
             let k = self.look.charge.x.max(0.0);
-            x = battery::draw(c, x, 22.0, level, k, self.prefs.battery, self.prefs.percent) - 7.0;
+            x = battery::draw(c, x, 22.0, level, k, self.prefs.battery, self.prefs.percent, ink) - 7.0;
         }
         // Só o que existe mesmo: a rede móvel entra quando o modem a der
         let look = &self.look;
         let grown = |s: &Spring| s.x.clamp(0.0, 1.3);
         let (plane, wifi) = (16.0 * grown(&look.on[5]), 17.0 * grown(&look.there));
         if plane > 1.0 {
-            c.icon(PLANE_ICON, x - 8.0 - plane / 2.0, 22.0 - plane / 2.0, plane, FG);
+            c.icon(PLANE_ICON, x - 8.0 - plane / 2.0, 22.0 - plane / 2.0, plane, ink);
         }
-        if wifi > 1.0 {
-            wifi::draw_icon(c, x - 8.5 - wifi / 2.0, 21.5 - wifi / 2.0, wifi, look.level.x, FG, 0x45464e);
+        if wifi > 1.0 && self.prefs.bar_wifi {
+            wifi::draw_icon(c, x - 8.5 - wifi / 2.0, 21.5 - wifi / 2.0, wifi, look.level.x, ink, 0x45464e);
         }
     }
 
     /// O que está ligado e convém lembrar, à esquerda do recorte da câmera.
     fn notices(&self, c: &mut Canvas) {
+        if !self.prefs.notices {
+            return;
+        }
         let mut x = 0.0;
         for i in NOTICES {
             let k = self.look.on[i].x.clamp(0.0, 1.3);
             if k > 0.05 {
-                c.icon(TOGGLES[i].1, x + 7.0 - 7.0 * k, 22.0 - 7.0 * k, 14.0 * k, FG);
+                c.icon(TOGGLES[i].1, x + 7.0 - 7.0 * k, 22.0 - 7.0 * k, 14.0 * k, self.prefs.bar_ink());
                 x += 18.0 * k.min(1.0);
             }
         }
@@ -709,7 +745,7 @@ impl Ui {
 
     fn draw_home(&self) -> Pixmap {
         let mut c = Canvas::new(self.w, self.hpx, self.s, &self.fonts);
-        c.fill(BG);
+        c.wall(self.prefs.wall_home);
         c.text(&self.clock.time, 24.0, 180.0, 0.0, 104.0, Light, -4.0, theme::clock());
         c.text(&self.clock.date, 24.0, 254.0, 0.0, 17.0, Regular, 0.0, MUTED);
         c.rect(24.0, 312.0, 342.0, 1.0, 0.0, LINE);
@@ -801,7 +837,7 @@ impl Ui {
             NOTES => self.notes.draw(&mut v),
             CALENDAR => self.calendar.draw(&mut v),
             CALC => self.calc.draw(&mut v),
-            SETTINGS => self.prefs_app.draw(&mut v, &self.prefs),
+            SETTINGS => self.prefs_app.draw(&mut v, &self.prefs, self.battery),
             app => {
                 apps::title(&mut v, APPS[app].0);
                 let why = match app {
@@ -849,7 +885,7 @@ impl Ui {
             let k = self.look.on[i].x;
             let (bg, fg, sub) = match i {
                 MOBILE => (0x1b1c21, 0x5c5b57, 0x5c5b57),
-                _ => (mix(0x24252c, FG, k), mix(FG, BG, k), mix(MUTED, 0x4a4840, k)),
+                _ => (mix(0x24252c, theme::accent(), k), mix(FG, BG, k), mix(MUTED, 0x4a4840, k)),
             };
             c.rect(x, y, w, 72.0, 24.0, bg);
             let size = 22.0 * self.look.pop[i].x.clamp(0.4, 1.6);
@@ -872,8 +908,8 @@ impl Ui {
         c.text("Brilho", 24.0, 329.0, 0.0, 14.0, Regular, 0.0, FG);
         let x = 34.0 + 322.0 * self.bright;
         c.rect(24.0, 363.0, 342.0, 6.0, 3.0, 0x3a3b44);
-        c.rect(24.0, 363.0, x - 24.0, 6.0, 3.0, FG);
-        c.rect(x - 10.0, 356.0, 20.0, 20.0, 10.0, FG);
+        c.rect(24.0, 363.0, x - 24.0, 6.0, 3.0, theme::accent());
+        c.rect(x - 10.0, 356.0, 20.0, 20.0, 10.0, theme::accent());
         let (x, y, w, h) = POWER_AT;
         c.rect(x, y, w, h, h / 2.0, 0x24252c);
         c.icon(widgets::POWER_ICON, x + 16.0, y + h / 2.0 - 10.0, 20.0, FG);
@@ -930,10 +966,8 @@ impl Ui {
 
     fn draw_lock(&self) -> Pixmap {
         let mut c = Canvas::new(self.w, self.hpx, self.s, &self.fonts);
-        c.fill(BG);
-        // Meio espaçamento à direita compensa o -4 da última letra
-        c.text(&self.clock.time, 193.0, 230.0, 0.5, 104.0, Light, -4.0, theme::clock());
-        c.text(&self.clock.date, 195.0, 304.0, 0.5, 17.0, Regular, 0.0, MUTED);
+        c.wall(self.prefs.wall_lock);
+        face::draw(&mut c, self.h, &self.prefs, &self.clock);
         c.text("Desliza para cima para desbloquear", 195.0, self.h - 44.0, 0.5, 13.0, Regular, 0.0, MUTED);
         c.pm
     }
@@ -1103,14 +1137,19 @@ impl Ui {
         if y < top.height() as usize {
             // A hora pequena só aparece fora do início e do bloqueio, que já
             // têm o relógio grande; acompanha o movimento do painel
-            let show = self.drawer.pos.max(self.win.pos).max(self.rec.pos) * (1.0 - self.lock.pos);
+            let show = match self.prefs.hour {
+                settings::ALWAYS => 1.0 - self.lock.pos,
+                settings::NEVER => 0.0,
+                _ => self.drawer.pos.max(self.win.pos).max(self.rec.pos) * (1.0 - self.lock.pos),
+            };
             let half = dst.len() / 8 * 4;
             let src = &top.data()[y * dst.len()..(y + 1) * dst.len()];
             over(&mut dst[..half], &src[..half], (show.max(self.qs.pos) * 256.0) as u32);
             over(&mut dst[half..], &src[half..], 256);
             // Os avisos encostam à margem quando a hora não está lá
             let show = show.max(self.qs.pos).clamp(0.0, 1.0);
-            let x = ((24.0 + CLOCK_W * show) * self.s) as usize * 4;
+            let gap = if self.prefs.hour == settings::NEVER { 0.0 } else { CLOCK_W };
+            let x = ((24.0 + gap * show) * self.s) as usize * 4;
             let n = left.width() as usize * 4;
             over(&mut dst[x..x + n], &left.data()[y * n..(y + 1) * n], ((1.0 - self.lock.pos).clamp(0.0, 1.0) * 256.0) as u32);
         }
@@ -1338,6 +1377,7 @@ impl Ui {
 
     /// Mudou o aspecto: refaz tudo.
     fn forget_all(&mut self) {
+        wall::warm([self.prefs.wall_lock, self.prefs.wall_home], self.w, self.hpx, self.prefs.light);
         self.forget_layers();
         (self.drawer_l, self.win_l, self.qs_l, self.menu_l, self.pad_l, self.rec_l) = (None, None, None, None, None, None);
         self.recents.forget_shots();
@@ -1346,6 +1386,7 @@ impl Ui {
     /// Lê o que está guardado, assim que a partição de dados abre.
     fn load(&mut self) {
         self.loaded = true;
+        println!("[ui] dados lidos");
         self.prefs = settings::Settings::load();
         self.prefs.apply();
         self.slots = self.prefs.slots;
@@ -1520,7 +1561,17 @@ impl Ui {
         if let (Some((_, was)), Some((level, is))) = (self.battery, b) {
             if was != is {
                 let icon = "M13 3L5 13.5h6L10 21l8-10.5h-6z";
-                self.announce(icon, if is { "A carregar" } else { "Carregador desligado" }, &format!("{level} %"));
+                self.announce(icon, if is { "Carregador ligado" } else { "Carregador desligado" }, &format!("{level} %"));
+            }
+        }
+        if let (Some((was, _)), Some((level, false))) = (self.battery, b) {
+            if [15, 5].iter().any(|&n| was > n && level <= n) {
+                self.announce("M7 6h10v15H7zM10 3h4v3h-4zM12 10v4M12 17v.1", "Bateria fraca", &format!("{level} %"));
+                self.vibrate(120);
+            }
+            // Desligar em ordem antes que a energia falte a meio de uma escrita
+            if level <= 2 && hw::empty() && self.splash.is_none() {
+                self.leave(libc::LINUX_REBOOT_CMD_POWER_OFF);
             }
         }
         self.battery = b;
@@ -1578,6 +1629,7 @@ impl Ui {
             }
             _ => return false,
         };
+        self.vibrate(12);
         // A primeira repetição demora mais, para um toque ser só um toque
         let wait = if self.repeat.is_some() { 45 } else { 400 };
         self.repeat = key.repeats().then(|| (hit, Instant::now() + Duration::from_millis(wait)));
@@ -1847,7 +1899,11 @@ impl Ui {
                         self.drawer.drag((-dy - PULL) / (self.h - PULL));
                     }
                     Hit::Edge(left) => {
-                        self.back.out.to = (if left { dx } else { -dx } / Back::PULL).clamp(0.0, 1.0);
+                        let to = (if left { dx } else { -dx } / Back::PULL).clamp(0.0, 1.0);
+                        if to >= 1.0 && self.back.out.to < 1.0 {
+                            self.vibrate(15);
+                        }
+                        self.back.out.to = to;
                     }
                     Hit::Slider => self.slide_brightness(p.0),
                     Hit::Term(_) => {
@@ -1980,6 +2036,12 @@ impl Ui {
                 Hit::Term(_) if tap => self.term.toggle_keyboard(),
                 Hit::Toggle(i) => {
                     self.on[i] = !self.on[i];
+                    self.vibrate(20);
+                    if i == TORCH && !hw::torch(self.on[i]) {
+                        self.on[i] = false;
+                        self.announce(TOGGLES[i].1, TOGGLES[i].0, "Não disponível");
+                        return;
+                    }
                     self.look.pop[i].v = if self.on[i] { 9.0 } else { -6.0 };
                     let (name, icon) = TOGGLES[i];
                     self.announce(icon, name, if self.on[i] { "Ligado" } else { "Desligado" });
@@ -2028,6 +2090,12 @@ impl Ui {
         (on_slot && !p.long).then(|| LONG_PRESS.saturating_sub(p.since.elapsed()))
     }
 
+    fn vibrate(&mut self, ms: u16) {
+        if self.prefs.vibrate {
+            self.buzz.play(ms);
+        }
+    }
+
     fn long_press(&mut self) {
         let Some(p) = &mut self.press else { return };
         p.long = true;
@@ -2037,6 +2105,7 @@ impl Ui {
             _ => return,
         };
         self.hint = false;
+        self.vibrate(30);
         self.set_edit(Some(edit));
     }
 
@@ -2152,22 +2221,7 @@ impl Ui {
     /// Captura do ecrã a um terço do tamanho, em PPM (comando "screen").
     fn capture(&mut self) -> std::io::Result<()> {
         self.prepare();
-        let (w, h) = (self.w / 3, self.hpx / 3);
-        let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
-        let mut rows = vec![vec![0; self.w * 4]; 3];
-        for y in 0..h {
-            for (k, row) in rows.iter_mut().enumerate() {
-                self.paint_row(y * 3 + k, row);
-            }
-            for x in 0..w {
-                for c in [2, 1, 0] {
-                    let sum: u32 = rows.iter().map(|r| (0..3).map(|i| r[(x * 3 + i) * 4 + c] as u32).sum::<u32>()).sum();
-                    out.push((sum / 9) as u8);
-                }
-            }
-        }
-        std::fs::write("/tmp/ecra.novo", out)?;
-        std::fs::rename("/tmp/ecra.novo", "/tmp/ecra")
+        save_shot(self.w, self.hpx, |y, row| self.paint_row(y, row))
     }
 
     /// Quando o relógio à vista precisa de novo desenho.
@@ -2241,6 +2295,9 @@ fn main() {
     let mut wifi_checked = Instant::now();
     let mut input = input::Input::default();
     input.scan();
+    if charge::wanted() {
+        charge::run(&mut ui, &mut screen, &mut input);
+    }
     ui.light.set(Some(ui.bright));
     // Só no arranque: se a interface reiniciar, abre logo
     if std::fs::File::create_new("/run/lunar-ui").is_ok() {

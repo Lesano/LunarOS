@@ -19,6 +19,21 @@ pub enum Act {
     Clock(u8),
     Shape(u8),
     LookPage,
+    WallPage,
+    FacePage,
+    ColorPage,
+    IconPage,
+    BarPage,
+    Hour(u8),
+    BarWifi,
+    Notices,
+    Tint,
+    Target(u8),
+    Wall(u8),
+    Accent(u8),
+    Face(u8),
+    Size(u8),
+    Place(u8),
     BatteryPage,
     SafePage,
     AboutPage,
@@ -28,6 +43,7 @@ pub enum Act {
     Battery(u8),
     Percent,
     Labels,
+    Vibrate,
     PinSet,
     PinRemove,
     Digit(char),
@@ -71,7 +87,7 @@ impl View<'_, '_> {
     }
 
     fn button(&mut self, x: f32, y: f32, w: f32, t: &str, main: bool, a: Act) {
-        self.c.rect(x, y, w, 52.0, 26.0, if main { FG } else { 0x24252c });
+        self.c.rect(x, y, w, 52.0, 26.0, if main { crate::theme::accent() } else { 0x24252c });
         self.c.text(t, x + w / 2.0, y + 26.0, 0.5, 16.0, SemiBold, 0.0, if main { BG } else { FG });
         self.zone([x, y, w, 52.0], a);
     }

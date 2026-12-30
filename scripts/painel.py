@@ -97,14 +97,22 @@ dock = H - 76
 home = lambda a: a(10, 300) == BG and a(25, dock) == SURFACE and a(10, 2) == BG and a(10, H - 5) == BG and a(195, H - 11) == FG
 lock = lambda a: a.size == (1080, 2280) and a(25, dock) == BG and a(195, H - 11) == FG
 
-def start():
+def start(ready="[ui] pronta em 1080x2280", also="[ui] dados lidos"):
+    """Até ler os dados, o bloqueio ignora o dedo: também se espera por isso."""
     global f
     end = time.time() + 45
-    while b"[ui] pronta" not in log_file.read_bytes() and time.time() < end and p.poll() is None:
+    done = lambda: all(t.encode() in log_file.read_bytes() for t in (ready, also))
+    while not done() and time.time() < end and p.poll() is None:
         time.sleep(0.3)
-    check("interface iniciou", b"[ui] pronta em 1080x2280" in log_file.read_bytes())
+    check("interface iniciou", done())
     s = socket.socket(socket.AF_UNIX); s.connect(sock)
     f = s.makefile("rw"); f.readline(); qmp("qmp_capabilities")
+
+def wait_data():
+    end = time.time() + 20
+    while b"[ui] dados lidos" not in log_file.read_bytes() and time.time() < end:
+        time.sleep(0.2)
+    check("dados lidos", b"[ui] dados lidos" in log_file.read_bytes())
 
 def finish():
     if p.poll() is None:

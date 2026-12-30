@@ -1,5 +1,5 @@
 diff --git a/arch/arm64/boot/dts/qcom/sdm660-xiaomi-platina.dts b/arch/arm64/boot/dts/qcom/sdm660-xiaomi-platina.dts
-index 2ca576b05..8c0c9a01a 100644
+index 2ca576b05..2fe1c15f6 100644
 --- a/arch/arm64/boot/dts/qcom/sdm660-xiaomi-platina.dts
 +++ b/arch/arm64/boot/dts/qcom/sdm660-xiaomi-platina.dts
 @@ -38,7 +38,8 @@ framebuffer@9d400000 {
@@ -20,7 +20,7 @@ index 2ca576b05..8c0c9a01a 100644
  		regulator-boot-on;
  		gpio = <&tlmm 73 GPIO_ACTIVE_HIGH>;
  		pinctrl-names = "default";
-@@ -260,11 +262,52 @@ touchscreen@1 {
+@@ -260,11 +262,94 @@ touchscreen@1 {
  		pinctrl-names = "default";
  		interrupts-extended = <&tlmm 67 IRQ_TYPE_EDGE_FALLING>;
  		reset-gpios = <&tlmm 66 GPIO_ACTIVE_LOW>;
@@ -36,16 +36,58 @@ index 2ca576b05..8c0c9a01a 100644
 +		charge-full-design-microamp-hours = <3350000>;
 +		voltage-min-design-microvolt = <3400000>;
 +		voltage-max-design-microvolt = <4400000>;
++		/*
++		 * The vendor kernel allows 4.4 V and 3 A, down to 1.6 A when warm
++		 * (45 C). Stay well below that on the current.
++		 */
++		constant-charge-voltage-max-microvolt = <4400000>;
++		constant-charge-current-max-microamp = <1000000>;
 +	};
 +};
 +
-+/*
-+ * Gauge only. The charger driver is left out on purpose: charging keeps the
-+ * settings made by the bootloader.
-+ */
-+&pm660_fg {
++&pm660_rradc {
++	status = "okay";
++};
++
++&pm660_charger {
 +	monitored-battery = <&battery>;
 +	status = "okay";
++};
++
++&pm660_fg {
++	monitored-battery = <&battery>;
++	power-supplies = <&pm660_charger>;
++	status = "okay";
++};
++
++/* Same linear resonant actuator settings as the vendor kernel */
++&pm660_haptics {
++	qcom,actuator-type = <HAP_TYPE_LRA>;
++	qcom,play-mode = <HAP_PLAY_BUFFER>;
++	qcom,wave-play-rate-us = <4878>;
++	qcom,wave-shape = <HAP_WAVE_SINE>;
++	status = "okay";
++};
++
++/* Torch only: the vendor kernel allows 100 mA continuous per LED */
++&pm660l_flash {
++	status = "okay";
++
++	led-0 {
++		function = LED_FUNCTION_FLASH;
++		color = <LED_COLOR_ID_WHITE>;
++		function-enumerator = <0>;
++		led-sources = <1>;
++		led-max-microamp = <100000>;
++	};
++
++	led-1 {
++		function = LED_FUNCTION_FLASH;
++		color = <LED_COLOR_ID_WHITE>;
++		function-enumerator = <1>;
++		led-sources = <2>;
++		led-max-microamp = <100000>;
++	};
 +};
 +
 +&pm660l_wled {
@@ -73,7 +115,7 @@ index 2ca576b05..8c0c9a01a 100644
  &blsp1_uart2 {
  	status = "okay";
  };
-@@ -579,6 +622,8 @@ vreg_l11a_1p8: l11 {
+@@ -579,6 +664,8 @@ vreg_l11a_1p8: l11 {
  			regulator-max-microvolt = <1944000>;
  			regulator-enable-ramp-delay = <250>;
  			regulator-ramp-delay = <0>;
@@ -294,3 +336,17 @@ index adaf3c80f..1adbe8898 100644
  		      ar->running_fw->fw_file.fw_features))
  		arg->scan_ctrl_flags |= WMI_SCAN_CHAN_STAT_EVENT;
  	arg->n_bssids = 1;
+diff --git a/drivers/power/supply/qcom_smbx.c b/drivers/power/supply/qcom_smbx.c
+index 98fba5737..6c84ea031 100644
+--- a/drivers/power/supply/qcom_smbx.c
++++ b/drivers/power/supply/qcom_smbx.c
+@@ -1197,7 +1197,8 @@ static int smb_probe(struct platform_device *pdev)
+ 	 * reporting.
+ 	 */
+ 	rc = regmap_write(chip->regmap, chip->base + FAST_CHARGE_CURRENT_CFG,
+-			  1950000 / CURRENT_SCALE_FACTOR);
++			  min(1950000, chip->batt_info->constant_charge_current_max_ua) /
++			  CURRENT_SCALE_FACTOR);
+ 	if (rc < 0)
+ 		return dev_err_probe(chip->dev, rc,
+ 				     "Couldn't write fast charge current cfg");

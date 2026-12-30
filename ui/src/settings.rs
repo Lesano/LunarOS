@@ -4,12 +4,14 @@ use crate::apps::{title, Act, View};
 use crate::draw::Weight::*;
 use crate::cat::Cat;
 use crate::pin::{Entry, Pad};
-use crate::{about, battery, theme, widgets, BG, FG, MUTED, SURFACE};
+use crate::{about, battery, face, hw, look, theme, wall, widgets, BG, FG, MUTED, SURFACE};
 use std::fs;
 use std::io::Write;
 use std::time::Duration;
 
 const PATH: &str = "/data/definicoes";
+pub const ALWAYS: u8 = 1;
+pub const NEVER: u8 = 2;
 const READY: &str = "/run/dados";
 
 #[derive(Clone, PartialEq, Debug)]
@@ -18,11 +20,26 @@ pub struct Settings {
     pub icon: u8,
     pub clock: u8,
     pub shape: u8,
+    pub accent: u8,
+    /// Fundos do bloqueio e do início
+    pub wall_lock: u8,
+    pub wall_home: u8,
+    /// Relógio do bloqueio: estilo, tamanho e lugar
+    pub face: u8,
+    pub size: u8,
+    pub place: u8,
     /// Estilo da bateria e se mostra o número
     pub battery: u8,
     pub percent: bool,
+    /// Barra de estado: quando mostra a hora, o Wi-Fi, os avisos, e se usa a
+    /// cor de destaque
+    pub hour: u8,
+    pub bar_wifi: bool,
+    pub notices: bool,
+    pub tint: bool,
     /// Nomes por baixo dos ícones
     pub labels: bool,
+    pub vibrate: bool,
     pub widgets: Vec<u8>,
     pub bright: f32,
     pub slots: [usize; 4],
@@ -32,7 +49,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { light: false, icon: 0, clock: 0, shape: 0, battery: 0, percent: true, labels: true, widgets: vec![], bright: 0.7, slots: [5, 6, 10, 9], pin: None }
+        Self { light: false, icon: 0, clock: 0, shape: 0, accent: 0, wall_lock: 0, wall_home: 0, face: 0, size: 1, place: 0, battery: 0, percent: true, hour: 0, bar_wifi: true, notices: true, tint: false, labels: true, vibrate: true, widgets: vec![], bright: 0.7, slots: [5, 6, 10, 9], pin: None }
     }
 }
 
@@ -56,6 +73,11 @@ pub fn write(path: &str, text: &str) -> std::io::Result<()> {
     fs::rename(tmp, path)
 }
 
+/// Número menor que `end`; o resto, vindo de um ficheiro estragado, é `other`.
+fn upto(v: &str, end: u8, other: u8) -> u8 {
+    v.parse().ok().filter(|&n| n < end).unwrap_or(other)
+}
+
 impl Settings {
     fn parse(t: &str) -> Self {
         let mut s = Self::default();
@@ -65,8 +87,19 @@ impl Settings {
                 "icones" => s.icon = v.parse().unwrap_or(0),
                 "relogio" => s.clock = v.parse().unwrap_or(0),
                 "forma" => s.shape = v.parse().unwrap_or(0),
+                "destaque" => s.accent = upto(v, theme::AUTO + 1, 0),
+                "fundo_bloqueio" => s.wall_lock = upto(v, wall::ALL.len() as u8, 0),
+                "fundo_inicio" => s.wall_home = upto(v, wall::ALL.len() as u8, 0),
+                "mostrador" => s.face = upto(v, face::STYLES.len() as u8, 0),
+                "tamanho" => s.size = upto(v, 3, 1),
+                "lugar" => s.place = upto(v, 3, 0),
                 "bateria" => s.battery = v.parse().ok().filter(|&b| b <= battery::TEXT).unwrap_or(0),
                 "percentagem" => s.percent = v != "0",
+                "hora" => s.hour = upto(v, 3, 0),
+                "wifi_na_barra" => s.bar_wifi = v != "0",
+                "avisos" => s.notices = v != "0",
+                "barra_com_cor" => s.tint = v == "1",
+                "vibrar" => s.vibrate = v != "0",
                 "nomes" => s.labels = v != "0",
                 "widgets" => {
                     s.widgets.clear();
@@ -93,9 +126,14 @@ impl Settings {
     fn text(&self) -> String {
         let [a, b, c, d] = self.slots;
         let mut t = format!(
-            "claro={}\nicones={}\nrelogio={}\nforma={}\nbateria={}\npercentagem={}\nnomes={}\nwidgets={}\nbrilho={}\natalhos={a},{b},{c},{d}\n",
-            self.light as u8, self.icon, self.clock, self.shape, self.battery, self.percent as u8, self.labels as u8,
+            "claro={}\nicones={}\nrelogio={}\nforma={}\nbateria={}\npercentagem={}\nnomes={}\nvibrar={}\nwidgets={}\nbrilho={}\natalhos={a},{b},{c},{d}\n",
+            self.light as u8, self.icon, self.clock, self.shape, self.battery, self.percent as u8, self.labels as u8, self.vibrate as u8,
             self.widgets.iter().map(u8::to_string).collect::<Vec<_>>().join(","), self.bright
+        );
+        t += &format!(
+            "destaque={}\nfundo_bloqueio={}\nfundo_inicio={}\nmostrador={}\ntamanho={}\nlugar={}\nhora={}\nwifi_na_barra={}\navisos={}\nbarra_com_cor={}\n",
+            self.accent, self.wall_lock, self.wall_home, self.face, self.size, self.place,
+            self.hour, self.bar_wifi as u8, self.notices as u8, self.tint as u8
         );
         if let Some(p) = &self.pin {
             t += &format!("pin={p}\n");
@@ -115,8 +153,13 @@ impl Settings {
         }
     }
 
+    /// Cor dos ícones da barra de estado.
+    pub fn bar_ink(&self) -> u32 {
+        if self.tint { theme::accent() } else { FG }
+    }
+
     pub fn apply(&self) {
-        theme::set(self.light, self.icon, self.clock, self.shape, self.labels);
+        theme::set(self);
     }
 }
 
@@ -125,6 +168,11 @@ enum Step {
     #[default]
     None,
     Look,
+    Wall,
+    Face,
+    Colors,
+    Icons,
+    Bar,
     Battery,
     Safe,
     About,
@@ -139,6 +187,8 @@ enum Step {
 pub struct App {
     step: Step,
     pad: Pad,
+    /// Onde pôr o fundo: 0 os dois, 1 bloqueio, 2 início
+    target: u8,
     /// Toques seguidos no cartão do LunarOS
     knocks: u8,
     cat: Option<Cat>,
@@ -153,6 +203,7 @@ impl App {
     pub fn refresh(&self) -> Option<Duration> {
         match self.step {
             Step::About => Some(Duration::from_secs(1)),
+            Step::Battery => Some(Duration::from_secs(2)),
             Step::Cat => Some(Duration::from_millis(33)),
             _ => None,
         }
@@ -171,6 +222,30 @@ impl App {
             Act::Clock(i) => s.clock = i,
             Act::Shape(i) => s.shape = i,
             Act::LookPage => self.go(Step::Look),
+            Act::WallPage => self.go(Step::Wall),
+            Act::FacePage => self.go(Step::Face),
+            Act::ColorPage => self.go(Step::Colors),
+            Act::BarPage => self.go(Step::Bar),
+            Act::Hour(i) => s.hour = i,
+            Act::BarWifi => s.bar_wifi = !s.bar_wifi,
+            Act::Notices => s.notices = !s.notices,
+            Act::Tint => s.tint = !s.tint,
+            Act::IconPage => self.go(Step::Icons),
+            Act::Target(i) => self.target = i,
+            Act::Wall(i) => {
+                if self.target != 2 {
+                    s.wall_lock = i;
+                }
+                if self.target != 1 {
+                    s.wall_home = i;
+                }
+            }
+            // O interruptor "igual ao fundo" volta à cor normal ao desligar
+            Act::Accent(theme::AUTO) if s.accent == theme::AUTO => s.accent = 0,
+            Act::Accent(i) => s.accent = i,
+            Act::Face(i) => s.face = i,
+            Act::Size(i) => s.size = i,
+            Act::Place(i) => s.place = i,
             Act::AboutPage => {
                 self.knocks = 0;
                 self.go(Step::About);
@@ -193,11 +268,13 @@ impl App {
             Act::SafePage => self.go(Step::Safe),
             Act::BatteryPage => self.go(Step::Battery),
             Act::Battery(i) => s.battery = i,
+            Act::Vibrate => s.vibrate = !s.vibrate,
             Act::Labels => s.labels = !s.labels,
             Act::Percent => s.percent = !s.percent,
             Act::Back => self.go(match self.step {
                 Step::Look | Step::Battery | Step::Safe | Step::About => Step::None,
                 Step::Cat => Step::About,
+                Step::Wall | Step::Face | Step::Colors | Step::Icons | Step::Bar => Step::Look,
                 _ => Step::Safe,
             }),
             Act::PinSet => self.go(if s.pin.is_some() { Step::Check(true) } else { Step::New }),
@@ -237,44 +314,48 @@ impl App {
         true
     }
 
-    fn switch(v: &mut View, y: f32, name: &str, on: bool, act: Act) {
-        v.c.rect(16.0, y, 358.0, 60.0, 22.0, SURFACE);
-        v.c.text(name, 34.0, y + 30.0, 0.0, 16.0, SemiBold, 0.0, FG);
-        v.c.rect(304.0, y + 15.0, 52.0, 30.0, 15.0, if on { FG } else { 0x3a3b44 });
-        v.c.rect(if on { 329.0 } else { 307.0 }, y + 18.0, 24.0, 24.0, 12.0, if on { BG } else { FG });
-        v.zone([16.0, y, 358.0, 60.0], act);
-    }
-
-    fn draw_battery(v: &mut View, s: &Settings) {
+    fn draw_battery(v: &mut View, power: Option<(u8, bool)>) {
         v.back("Bateria");
-        for (i, name) in battery::STYLES.iter().enumerate() {
-            let (x, y) = (16.0 + (i % 2) as f32 * 183.0, 128.0 + (i / 2) as f32 * 132.0);
-            v.c.rect(x, y, 175.0, 120.0, 22.0, SURFACE);
-            if i == s.battery as usize {
-                v.c.outline(x, y, 175.0, 120.0, 22.0, 2.0, FG);
-            }
-            // Amostra ampliada: normal e a carregar
-            const ZOOM: f32 = 1.7;
-            let real = v.c.s;
-            v.c.s = real * ZOOM;
-            for (right, k) in [(x + 78.0, 0.0), (x + 154.0, 1.0)] {
-                battery::draw(v.c, right / ZOOM, (y + 46.0) / ZOOM, 65, k, i as u8, s.percent);
-            }
-            v.c.s = real;
-            v.c.text(name, x + 87.5, y + 95.0, 0.5, 14.0, SemiBold, 0.0, FG);
-            v.zone([x, y, 175.0, 120.0], Act::Battery(i as u8));
+        let (level, cable) = power.unwrap_or((0, false));
+        let (state, left) = hw::state(power);
+        let color = match (state, level) {
+            ("A carregar" | "Carregada", _) => 0x7fc08a,
+            (_, 0..=15) => 0xf0876a,
+            _ => FG,
+        };
+        card(v, 128.0, 268.0);
+        v.c.ring(195.0, 232.0, 78.0, 9.0, 1.0, 0x24252c);
+        v.c.ring(195.0, 232.0, 78.0, 9.0, level as f32 / 100.0, color);
+        v.c.text(&power.map_or("?".into(), |p| format!("{}%", p.0)), 195.0, 232.0, 0.5, 40.0, Light, 0.0, FG);
+        if cable {
+            v.c.bolt(189.0, 264.0, 17.0, color);
         }
-        // No estilo de texto não sobrava nada sem o número
-        if s.battery != battery::TEXT {
-            Self::switch(v, 392.0, "Mostrar percentagem", s.percent, Act::Percent);
+        v.c.text(state, 195.0, 342.0, 0.5, 17.0, SemiBold, 0.0, FG);
+        let about = left.unwrap_or_else(|| match (cable, state) {
+            (true, "Carregada") => "Já podes tirar o cabo".into(),
+            (true, _) => "Usa um carregador de parede".into(),
+            _ => "Fora do carregador".into(),
+        });
+        v.c.text(&about, 195.0, 366.0, 0.5, 14.0, Regular, 0.0, MUTED);
+        let rows = hw::details(cable);
+        card(v, 408.0, 48.0 * rows.len() as f32 + 8.0);
+        for (i, (name, value)) in rows.iter().enumerate() {
+            let y = 436.0 + 48.0 * i as f32;
+            v.c.text(name, 34.0, y, 0.0, 15.0, SemiBold, 0.0, FG);
+            v.c.text(value, 356.0, y, 1.0, 15.0, Regular, 0.0, MUTED);
         }
     }
 
-    pub fn draw(&self, v: &mut View, s: &Settings) {
+    pub fn draw(&self, v: &mut View, s: &Settings, power: Option<(u8, bool)>) {
         match self.step {
-            Step::None => return Self::draw_main(v, s),
-            Step::Look => return Self::draw_look(v, s),
-            Step::Battery => return Self::draw_battery(v, s),
+            Step::None => return Self::draw_main(v, s, power),
+            Step::Look => return look::main(v, s),
+            Step::Wall => return look::walls(v, s, self.target),
+            Step::Face => return look::faces(v, s),
+            Step::Colors => return look::colors(v, s),
+            Step::Icons => return look::icons(v, s),
+            Step::Bar => return look::bar(v, s, power),
+            Step::Battery => return Self::draw_battery(v, power),
             Step::Safe => return Self::draw_safe(v, s),
             Step::About => return about::draw(v),
             Step::Cat => {
@@ -294,23 +375,19 @@ impl App {
         self.pad.draw(v, y);
     }
 
-    fn card(v: &mut View, y: f32, h: f32) {
-        v.c.rect(16.0, y, 358.0, h, 22.0, SURFACE);
-    }
-
-    fn draw_main(v: &mut View, s: &Settings) {
+    fn draw_main(v: &mut View, s: &Settings, power: Option<(u8, bool)>) {
         title(v, "Definições");
         let pin = if s.pin.is_some() { "PIN ligado" } else { "PIN desligado" };
         let rows = [
             ("Wi-Fi", "Redes e palavras-passe", "M2.5 9a14 14 0 0 1 19 0M5.8 12.6a9 9 0 0 1 12.4 0M9 16a4.5 4.5 0 0 1 6 0M12 19.4v.1", Act::Wifi),
-            ("Personalização", "Modo claro, cores e ícones", "M12 3a9 9 0 1 0 0 18c1.6 0 2-1 1.6-2.2c-.5-1.5.4-2.8 2-2.8H18a3 3 0 0 0 3-3C21 7 17 3 12 3zM7.5 11.5v.1M10.5 7.5v.1M15 7.8v.1", Act::LookPage),
-            ("Bateria", battery::STYLES[s.battery as usize], "M4 7.5h13a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2zM22 11v2M5.5 11v2M9 11v2", Act::BatteryPage),
+            ("Personalização", "Fundos, cores, relógio e barra", "M12 3a9 9 0 1 0 0 18c1.6 0 2-1 1.6-2.2c-.5-1.5.4-2.8 2-2.8H18a3 3 0 0 0 3-3C21 7 17 3 12 3zM7.5 11.5v.1M10.5 7.5v.1M15 7.8v.1", Act::LookPage),
+            ("Bateria", hw::state(power).0, "M4 7.5h13a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2zM22 11v2M5.5 11v2M9 11v2", Act::BatteryPage),
             ("Segurança", pin, "M6 11h12v9H6zM8.5 11V7.5a3.5 3.5 0 0 1 7 0V11", Act::SafePage),
             ("Sobre", "Sistema e aparelho", "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5.5M12 7.6v.1", Act::AboutPage),
         ];
         let mut y = 128.0;
         for (name, about, icon, act) in rows {
-            Self::card(v, y, 76.0);
+            card(v, y, 76.0);
             v.c.icon(icon, 34.0, y + 26.0, 24.0, FG);
             v.c.text(name, 74.0, y + 28.0, 0.0, 16.0, SemiBold, 0.0, FG);
             v.c.text(about, 74.0, y + 50.0, 0.0, 13.0, Regular, 0.0, MUTED);
@@ -318,6 +395,8 @@ impl App {
             v.zone([16.0, y, 358.0, 76.0], act);
             y += 88.0;
         }
+        switch(v, y, "Vibrar ao tocar", s.vibrate, Act::Vibrate);
+        y += 72.0;
         let space = if storage() { free("/data") } else { "Sem armazenamento: nada fica guardado".into() };
         v.c.text(&space, 195.0, y + 14.0, 0.5, 13.0, Regular, 0.0, MUTED);
     }
@@ -326,7 +405,7 @@ impl App {
         v.back("Segurança");
         let y = 128.0;
         let set = s.pin.is_some();
-        Self::card(v, y, if set { 112.0 } else { 60.0 });
+        card(v, y, if set { 112.0 } else { 60.0 });
         v.c.text(if set { "Mudar PIN" } else { "Definir PIN" }, 34.0, y + 30.0, 0.0, 16.0, SemiBold, 0.0, FG);
         v.c.text(if set { "Ligado" } else { "Desligado" }, 356.0, y + 30.0, 1.0, 14.0, Regular, 0.0, MUTED);
         v.zone([16.0, y, 358.0, 58.0], Act::PinSet);
@@ -335,41 +414,18 @@ impl App {
             v.zone([16.0, y + 58.0, 358.0, 54.0], Act::PinRemove);
         }
     }
+}
 
-    fn draw_look(v: &mut View, s: &Settings) {
-        v.back("Personalização");
-        let mut y = 128.0;
-        Self::switch(v, y, "Modo claro", s.light, Act::Light);
-        y += 72.0;
+pub fn switch(v: &mut View, y: f32, name: &str, on: bool, act: Act) {
+    v.c.rect(16.0, y, 358.0, 60.0, 22.0, SURFACE);
+    v.c.text(name, 34.0, y + 30.0, 0.0, 16.0, SemiBold, 0.0, FG);
+    v.c.rect(304.0, y + 15.0, 52.0, 30.0, 15.0, if on { theme::accent() } else { 0x3a3b44 });
+    v.c.rect(if on { 329.0 } else { 307.0 }, y + 18.0, 24.0, 24.0, 12.0, if on { BG } else { FG });
+    v.zone([16.0, y, 358.0, 60.0], act);
+}
 
-        let rows: [(&str, u8, fn(u8) -> Act); 2] =
-            [("Cor dos ícones", s.icon, Act::Icon), ("Cor do relógio", s.clock, Act::Clock)];
-        for (name, now, act) in rows {
-            Self::card(v, y, 96.0);
-            v.c.text(name, 34.0, y + 25.0, 0.0, 16.0, SemiBold, 0.0, FG);
-            for i in 0..theme::COLORS.len() {
-                let x = 34.0 + i as f32 * 41.4;
-                v.c.rect(x, y + 48.0, 32.0, 32.0, 16.0, theme::color(i));
-                if i == now as usize {
-                    v.c.outline(x - 4.0, y + 44.0, 40.0, 40.0, 20.0, 2.0, FG);
-                }
-                v.zone([x - 4.7, y + 38.0, 41.4, 52.0], act(i as u8));
-            }
-            y += 108.0;
-        }
-
-        Self::card(v, y, 96.0);
-        v.c.text("Forma dos ícones", 34.0, y + 25.0, 0.0, 16.0, SemiBold, 0.0, FG);
-        for (i, (name, r)) in theme::SHAPES.iter().enumerate() {
-            let x = 30.0 + i as f32 * 112.0;
-            let on = i == s.shape as usize;
-            v.c.rect(x, y + 45.0, 106.0, 38.0, r / 2.2, if on { FG } else { 0x24252c });
-            v.c.text(name, x + 53.0, y + 64.0, 0.5, 14.0, SemiBold, 0.0, if on { BG } else { FG });
-            v.zone([x - 3.0, y + 40.0, 112.0, 50.0], Act::Shape(i as u8));
-        }
-        y += 108.0;
-        Self::switch(v, y, "Nomes dos ícones", s.labels, Act::Labels);
-    }
+pub fn card(v: &mut View, y: f32, h: f32) {
+    v.c.rect(16.0, y, 358.0, h, 22.0, SURFACE);
 }
 
 /// Espaço livre e total, em GB.
@@ -393,7 +449,7 @@ mod tests {
 
     #[test]
     fn guarda_e_le() {
-        let s = Settings { light: true, icon: 3, clock: 5, shape: 1, battery: 2, percent: false, labels: false, widgets: vec![3, 0], bright: 0.25, slots: [9, 8, 2, 11], pin: Some("aa:bb".into()) };
+        let s = Settings { light: true, icon: 3, clock: 5, shape: 1, accent: 8, wall_lock: 7, wall_home: 2, face: 4, size: 0, place: 2, battery: 2, percent: false, hour: 2, bar_wifi: false, notices: false, tint: true, labels: false, vibrate: false, widgets: vec![3, 0], bright: 0.25, slots: [9, 8, 2, 11], pin: Some("aa:bb".into()) };
         assert_eq!(Settings::parse(&s.text()), s);
         assert_eq!(Settings::parse("lixo\nforma=x\natalhos=1,2\natalhos=99,1,2,3\n"), Settings::default());
     }

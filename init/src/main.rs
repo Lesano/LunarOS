@@ -5,6 +5,7 @@
 //! acontecer, o kernel entra em pânico.
 
 mod alpine;
+mod charge;
 mod clock;
 mod modem;
 mod net;
@@ -127,6 +128,26 @@ fi
     );
 }
 
+/// Existe enquanto o telemóvel só está a carregar; a interface apaga-a ao ligar.
+const ONLY_CHARGE: &str = "/run/so-carga";
+
+/// O chip de energia guarda o que o ligou (registo 0x8c0): bit 4 é o cabo, 7 o
+/// botão, 0 um reinício. Só conta se tiver sido o cabo e mais nada.
+fn woken_by_cable() -> bool {
+    use std::os::unix::fs::FileExt;
+    let mut line = [0; 9];
+    let ok = fs::File::open("/sys/kernel/debug/regmap/0-00/registers")
+        .and_then(|f| f.read_exact_at(&mut line, 0x8c0 * 9));
+    ok.is_ok() && line.starts_with(b"08c0: 10")
+}
+
+/// Modem e Wi-Fi só arrancam com o sistema ligado a sério.
+fn wait_start() {
+    while fs::exists(ONLY_CHARGE).unwrap_or(false) {
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args[0].rsplit('/').next() == Some("lunar") {
@@ -138,8 +159,14 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("shell") => return shell::run(),
         Some("usb") => return usb::run(),
-        Some("modem") => return modem::run(),
-        Some("wifi") => return wifi::run(),
+        Some("modem") => {
+            wait_start();
+            return modem::run();
+        }
+        Some("wifi") => {
+            wait_start();
+            return wifi::run();
+        }
         _ => {}
     }
     if std::process::id() != 1 {
@@ -167,11 +194,18 @@ fn main() {
         banner();
     }
 
+    // Ligou-se só porque puseram o cabo: fica no ecrã de carga
+    if read("/proc/cmdline").split_whitespace().any(|w| w == "androidboot.mode=charger") || woken_by_cable() {
+        let _ = fs::write(ONLY_CHARGE, "");
+    }
+
     // Noutro fio: o arranque não espera pelo armazenamento
     std::thread::spawn(|| {
         part::mount_data();
         alpine::setup();
     });
+
+    std::thread::spawn(charge::watch);
 
     let mut services = vec![
         Service { name: "interface", path: "/bin/lunar-ui", arg: None, tty: false, pid: 0 },

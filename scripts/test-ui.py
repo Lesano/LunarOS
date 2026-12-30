@@ -3,7 +3,7 @@
 from painel import *
 
 try:
-    start()
+    start(also="")
     lit = lambda a: a(195, H / 2 - 50) == FG and a(10, 300) == BG and a(195, H - 11) == BG
     end = time.time() + 12
     seen = False
@@ -11,6 +11,7 @@ try:
         seen = lit(shot())
     shot("13-arranque")
     check("lua no arranque", seen)
+    wait_data()
     expect("começa bloqueado", lock, "0-bloqueio")
     swipe(195, 600, 560)
     expect("gesto curto não desbloqueia", lock)

@@ -1,0 +1,268 @@
+//! Personalização: fundos, relógio do bloqueio, cores e ícones, com amostras
+//! do resultado.
+
+use crate::apps::{Act, View};
+use crate::draw::Weight::*;
+use crate::settings::{card, switch, Settings};
+use crate::{battery, face, theme, wall, BG, FG, LINE, MUTED, SURFACE};
+
+/// Miniatura do bloqueio ou do início, com `w` de largura.
+fn mini(v: &mut View, x: f32, y: f32, w: f32, s: &Settings, lock: bool) {
+    let now = crate::clock();
+    let mut m = v.c.sub(w, w / 390.0 * v.h);
+    if lock {
+        m.wall(s.wall_lock);
+        face::draw(&mut m, v.h, s, &now);
+    } else {
+        m.wall(s.wall_home);
+        m.text(&now.time, 24.0, 180.0, 0.0, 104.0, Light, -4.0, theme::clock());
+        m.text(&now.date, 24.0, 254.0, 0.0, 17.0, Regular, 0.0, MUTED);
+        for (i, &app) in s.slots.iter().enumerate() {
+            crate::Ui::app_tile(&mut m, app, (16.0 + 91.5 * i as f32, v.h - 136.0, 83.5));
+        }
+    }
+    let h = w / 390.0 * v.h;
+    v.c.image(&m.pm, x, y, w, h, 16.0);
+    v.c.outline(x, y, w, h, 16.0, 1.0, LINE);
+}
+
+/// Linha de botões de escolha.
+fn chips(v: &mut View, y: f32, names: &[&str], now: u8, act: fn(u8) -> Act) {
+    let w = (326.0 - 8.0 * (names.len() - 1) as f32) / names.len() as f32;
+    for (i, name) in names.iter().enumerate() {
+        let x = 32.0 + i as f32 * (w + 8.0);
+        let on = i == now as usize;
+        v.c.rect(x, y, w, 38.0, 14.0, if on { theme::accent() } else { 0x24252c });
+        v.c.text(name, x + w / 2.0, y + 19.0, 0.5, 13.0, SemiBold, 0.0, if on { BG } else { FG });
+        v.zone([x - 4.0, y - 5.0, w + 8.0, 48.0], act(i as u8));
+    }
+}
+
+fn swatches(v: &mut View, y: f32, name: &str, now: u8, act: fn(u8) -> Act) {
+    card(v, y, 96.0);
+    v.c.text(name, 34.0, y + 25.0, 0.0, 16.0, SemiBold, 0.0, FG);
+    for i in 0..theme::COLORS.len() {
+        let x = 34.0 + i as f32 * 41.4;
+        v.c.rect(x, y + 48.0, 32.0, 32.0, 16.0, theme::color(i));
+        if i == now as usize {
+            v.c.outline(x - 4.0, y + 44.0, 40.0, 40.0, 20.0, 2.0, FG);
+        }
+        v.zone([x - 4.7, y + 38.0, 41.4, 52.0], act(i as u8));
+    }
+}
+
+pub fn main(v: &mut View, s: &Settings) {
+    v.back("Personalização");
+    let w = 98.0;
+    let h = w / 390.0 * v.h;
+    for (x, lock, name, act) in [(83.0, true, "Bloqueio", Act::FacePage), (209.0, false, "Início", Act::WallPage)] {
+        mini(v, x, 120.0, w, s, lock);
+        v.c.text(name, x + w / 2.0, 120.0 + h + 15.0, 0.5, 12.0, Regular, 0.0, MUTED);
+        v.zone([x - 10.0, 116.0, w + 20.0, h + 24.0], act);
+    }
+    let mut y = 120.0 + h + 34.0;
+    let walls = if s.wall_lock == s.wall_home {
+        wall::ALL[s.wall_home as usize].0.to_string()
+    } else {
+        format!("{} e {}", wall::ALL[s.wall_lock as usize].0, wall::ALL[s.wall_home as usize].0)
+    };
+    let rows = [
+        ("Fundo de ecrã", walls, Act::WallPage),
+        ("Relógio do bloqueio", face::STYLES[s.face as usize].into(), Act::FacePage),
+        ("Cores", "Destaque, ícones, relógio".into(), Act::ColorPage),
+        ("Ícones", theme::SHAPES[s.shape as usize % 3].0.into(), Act::IconPage),
+        ("Barra de estado", format!("Bateria: {}", battery::STYLES[s.battery as usize].to_lowercase()), Act::BarPage),
+    ];
+    for (name, about, act) in rows {
+        card(v, y, 54.0);
+        v.c.text(name, 34.0, y + 27.0, 0.0, 16.0, SemiBold, 0.0, FG);
+        v.c.text(&about, 330.0, y + 27.0, 1.0, 13.0, Regular, 0.0, MUTED);
+        v.c.icon("M9 5l7 7-7 7", 336.0, y + 18.0, 18.0, MUTED);
+        v.zone([16.0, y, 358.0, 58.0], act);
+        y += 62.0;
+    }
+    switch(v, y, "Modo claro", s.light, Act::Light);
+}
+
+pub fn bar(v: &mut View, s: &Settings, power: Option<(u8, bool)>) {
+    v.back("Barra de estado");
+    let ink = s.bar_ink();
+    // Amostra da barra, com o recorte da câmara
+    let y = 154.0;
+    v.c.rect(16.0, 124.0, 358.0, 60.0, 22.0, BG);
+    v.c.outline(16.0, 124.0, 358.0, 60.0, 22.0, 1.0, LINE);
+    v.c.rect(141.0, 124.0, 108.0, 34.0, 14.0, theme::FIXED);
+    let mut x = 34.0;
+    if s.hour != crate::settings::NEVER {
+        v.c.text(&crate::clock().time, x, y, 0.0, 13.0, SemiBold, 0.0, ink);
+        x += 43.0;
+    }
+    if s.notices {
+        v.c.icon(crate::TOGGLES[crate::TORCH].1, x, y - 7.0, 14.0, ink);
+    }
+    let (level, cable) = power.unwrap_or((65, false));
+    let left = battery::draw(v.c, 356.0, y, level, cable as u8 as f32, s.battery, s.percent, ink) - 7.0;
+    if s.bar_wifi {
+        crate::wifi::draw_icon(v.c, left - 17.0, y - 9.0, 17.0, 3.0, ink, 0x45464e);
+    }
+
+    for (i, name) in battery::STYLES.iter().enumerate() {
+        let (x, y) = (16.0 + (i % 2) as f32 * 183.0, 196.0 + (i / 2) as f32 * 92.0);
+        v.c.rect(x, y, 175.0, 84.0, 22.0, SURFACE);
+        if i == s.battery as usize {
+            v.c.outline(x, y, 175.0, 84.0, 22.0, 2.0, theme::accent());
+        }
+        // Normal e a carregar, ampliadas
+        const ZOOM: f32 = 1.5;
+        let real = v.c.s;
+        v.c.s = real * ZOOM;
+        for (right, k) in [(x + 76.0, 0.0), (x + 150.0, 1.0)] {
+            battery::draw(v.c, right / ZOOM, (y + 32.0) / ZOOM, 65, k, i as u8, s.percent, ink);
+        }
+        v.c.s = real;
+        v.c.text(name, x + 87.5, y + 66.0, 0.5, 13.0, SemiBold, 0.0, FG);
+        v.zone([x, y, 175.0, 84.0], Act::Battery(i as u8));
+    }
+    let mut y = 380.0;
+    // No estilo de texto não sobrava nada sem o número
+    if s.battery != battery::TEXT {
+        switch(v, y, "Percentagem da bateria", s.percent, Act::Percent);
+        y += 68.0;
+    }
+    card(v, y, 96.0);
+    v.c.text("Hora", 34.0, y + 25.0, 0.0, 16.0, SemiBold, 0.0, FG);
+    chips(v, y + 44.0, &["Só nas apps", "Sempre", "Nunca"], s.hour, Act::Hour);
+    y += 104.0;
+    for (name, on, act) in [
+        ("Ícone do Wi-Fi", s.bar_wifi, Act::BarWifi),
+        ("Avisos do que está ligado", s.notices, Act::Notices),
+        ("Usar a cor de destaque", s.tint, Act::Tint),
+    ] {
+        switch(v, y, name, on, act);
+        y += 68.0;
+    }
+}
+
+/// `target`: 0 os dois, 1 só o bloqueio, 2 só o início.
+pub fn walls(v: &mut View, s: &Settings, target: u8) {
+    v.back("Fundo de ecrã");
+    card(v, 124.0, 58.0);
+    chips(v, 134.0, &["Os dois", "Bloqueio", "Início"], target, Act::Target);
+    let w = 82.0;
+    let h = w / 390.0 * v.h;
+    for (i, (name, _)) in wall::ALL.iter().enumerate() {
+        let x = 16.0 + (i % 4) as f32 * 92.0;
+        let y = 200.0 + (i / 4) as f32 * (h + 42.0);
+        let mut m = v.c.sub(w, h);
+        m.wall(i as u8);
+        v.c.image(&m.pm, x, y, w, h, 14.0);
+        let id = i as u8;
+        let on = match target {
+            0 => s.wall_lock == id && s.wall_home == id,
+            1 => s.wall_lock == id,
+            _ => s.wall_home == id,
+        };
+        if on {
+            v.c.outline(x - 3.0, y - 3.0, w + 6.0, h + 6.0, 17.0, 2.5, theme::accent());
+        } else {
+            v.c.outline(x, y, w, h, 14.0, 1.0, LINE);
+        }
+        v.c.text(name, x + w / 2.0, y + h + 17.0, 0.5, 13.0, SemiBold, 0.0, if on { FG } else { MUTED });
+        v.zone([x - 5.0, y - 5.0, w + 10.0, h + 34.0], Act::Wall(id));
+    }
+}
+
+pub fn faces(v: &mut View, s: &Settings) {
+    v.back("Relógio do bloqueio");
+    let w = 136.0;
+    let h = w / 390.0 * v.h;
+    mini(v, 195.0 - w / 2.0, 120.0, w, s, true);
+    let mut y = 120.0 + h + 14.0;
+    card(v, y, 112.0);
+    chips(v, y + 14.0, &face::STYLES[..3], s.face, Act::Face);
+    chips(v, y + 60.0, &face::STYLES[3..], s.face.wrapping_sub(3), |i| Act::Face(i + 3));
+    y += 120.0;
+    card(v, y, 104.0);
+    chips(v, y + 10.0, &face::SIZES, s.size, Act::Size);
+    chips(v, y + 56.0, &face::PLACES, s.place, Act::Place);
+    y += 112.0;
+    swatches(v, y, "Cor do relógio", s.clock, Act::Clock);
+}
+
+pub fn colors(v: &mut View, s: &Settings) {
+    v.back("Cores");
+    // Amostra do que a cor de destaque pinta
+    let a = theme::accent();
+    v.c.rect(16.0, 124.0, 358.0, 96.0, 22.0, SURFACE);
+    v.c.rect(32.0, 140.0, 142.0, 64.0, 22.0, a);
+    v.c.icon(crate::WIFI_ICON, 46.0, 161.0, 22.0, BG);
+    v.c.text("Ligado", 80.0, 172.0, 0.0, 14.0, SemiBold, 0.0, BG);
+    v.c.rect(194.0, 154.0, 160.0, 6.0, 3.0, 0x3a3b44);
+    v.c.rect(194.0, 154.0, 104.0, 6.0, 3.0, a);
+    v.c.rect(288.0, 147.0, 20.0, 20.0, 10.0, a);
+    v.c.rect(302.0, 176.0, 52.0, 30.0, 15.0, a);
+    v.c.rect(327.0, 179.0, 24.0, 24.0, 12.0, BG);
+    swatches(v, 232.0, "Cor de destaque", if s.accent == theme::AUTO { u8::MAX } else { s.accent }, Act::Accent);
+    switch(v, 336.0, "Destaque igual ao fundo", s.accent == theme::AUTO, Act::Accent(theme::AUTO));
+    swatches(v, 408.0, "Cor dos ícones", s.icon, Act::Icon);
+    swatches(v, 512.0, "Cor do relógio", s.clock, Act::Clock);
+}
+
+pub fn icons(v: &mut View, s: &Settings) {
+    v.back("Ícones");
+    for (i, &app) in s.slots.iter().enumerate() {
+        crate::Ui::app_tile(v.c, app, (16.0 + 91.5 * i as f32, 128.0, 83.5));
+    }
+    card(v, 240.0, 96.0);
+    v.c.text("Forma", 34.0, 265.0, 0.0, 16.0, SemiBold, 0.0, FG);
+    chips(v, 284.0, &theme::SHAPES.map(|s| s.0), s.shape, Act::Shape);
+    switch(v, 348.0, "Nomes dos ícones", s.labels, Act::Labels);
+    swatches(v, 420.0, "Cor dos ícones", s.icon, Act::Icon);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::{Canvas, Fonts};
+
+    /// Para ver com os olhos: cargo test amostras -- --ignored
+    /// Deixa em /tmp/lunar-amostras.ppm os relógios e as páginas.
+    #[test]
+    #[ignore]
+    fn amostras() {
+        let fonts = Fonts::load();
+        let (w, h, s) = (312, 659, 0.8);
+        let mut all = Vec::new();
+        let base = Settings::default();
+        let mut now = crate::clock();
+        now.time = "10:54".into();
+        let looks = [(0, 1, 0, 2, 0), (1, 2, 0, 5, 0), (2, 1, 0, 4, 0), (3, 1, 0, 6, 0), (4, 1, 0, 1, 0), (4, 2, 1, 3, 1), (2, 0, 2, 7, 1), (3, 2, 1, 5, 1)];
+        for (face, size, place, wall, light) in looks {
+            let s2 = Settings { face, size, place, wall_lock: wall, wall_home: wall, accent: 8, light: light == 1, ..base.clone() };
+            s2.apply();
+            let mut c = Canvas::new(w, h, s, &fonts);
+            c.wall(wall);
+            face::draw(&mut c, h as f32 / s, &s2, &now);
+            all.push(c.pm);
+        }
+        let pages: [fn(&mut View, &Settings); 4] = [main, faces, |v, s| bar(v, s, Some((36, true))), |v, s| walls(v, s, 0)];
+        for (i, page) in pages.into_iter().chain(pages).enumerate() {
+            let s2 = Settings { face: 4, wall_lock: 5, wall_home: 5, accent: 8, tint: i > 3, light: i > 3, ..base.clone() };
+            s2.apply();
+            let mut c = Canvas::new(w, h, s, &fonts);
+            c.fill(crate::SHEET);
+            let mut zones = Vec::new();
+            page(&mut View { c: &mut c, zones: &mut zones, h: h as f32 / s }, &s2);
+            all.push(c.pm);
+        }
+        let mut out = format!("P6\n{} {}\n255\n", w * 8, h * 2).into_bytes();
+        for row in all.chunks(8) {
+            for y in 0..h {
+                for pm in row {
+                    out.extend(pm.data()[y * w * 4..(y + 1) * w * 4].chunks(4).flat_map(|p| [p[2], p[1], p[0]]));
+                }
+            }
+        }
+        std::fs::write("/tmp/lunar-amostras.ppm", out).unwrap();
+    }
+}

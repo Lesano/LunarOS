@@ -11,7 +11,9 @@ Um sistema próprio para o **Xiaomi Mi 8 Lite** (`platina`, Snapdragon 660): ker
 - Ecrã, toque, brilho, bateria e botões
 - Início, lista de apps, multitarefa, definições rápidas, ecrã de bloqueio com PIN
 - Avisos que crescem a partir do recorte da câmara
-- Definições por categorias: modo claro, cores, forma e nomes dos ícones, quatro estilos de bateria e página "Sobre"
+- Personalização: oito fundos, cinco relógios de bloqueio (um com a fase real da lua), cor de destaque, ícones, barra de estado e modo claro
+- Carga da bateria até 1 A, parada fora dos 5 a 45 °C, com ecrã próprio quando se carrega desligado
+- Lanterna e vibração
 - Widgets no início e gesto de voltar nos lados do ecrã
 - Wi-Fi com WPA2 (testado em 2,4 GHz), endereço e hora automáticos
 - Notas, Calendário, Calculadora, Relógio e Terminal
@@ -20,7 +22,7 @@ Um sistema próprio para o **Xiaomi Mi 8 Lite** (`platina`, Snapdragon 660): ker
 ## O que ainda não funciona
 
 - Som, câmara, Bluetooth, chamadas, mensagens e dados móveis
-- Controlo da carga da bateria
+- Carga rápida
 - O PIN protege só o ecrã: quem ligar um cabo USB tem acesso total ao sistema. Os dados e as palavras-passe do Wi-Fi não estão cifrados
 
 ## Como está organizado

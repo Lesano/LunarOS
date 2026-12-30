@@ -56,7 +56,7 @@ pub fn draw(c: &mut Canvas, id: u8, (x, y, w): (f32, f32, f32), i: &Info) {
     c.text(name, l, y + 25.0, 0.0, 13.0, Regular, 0.0, MUTED);
     let (value, about, part) = match id {
         BATTERY => match i.battery {
-            Some((n, on)) => (format!("{n}%"), if on { "Ligada ao cabo" } else { "A usar bateria" }.into(), Some(n as f32 / 100.0)),
+            Some((n, _)) => (format!("{n}%"), crate::hw::state(i.battery).0.into(), Some(n as f32 / 100.0)),
             None => ("?".into(), String::new(), None),
         },
         WIFI => match (i.network, i.wifi_on) {

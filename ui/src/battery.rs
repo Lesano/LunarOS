@@ -1,4 +1,4 @@
-//! Bateria da barra de status, nos estilos que se escolhem nas Definições.
+//! Bateria da barra de status, nos estilos que se escolhem na Personalização.
 
 use crate::draw::{Canvas, Weight::*};
 use crate::{mix, FG};
@@ -7,9 +7,12 @@ pub const STYLES: [&str; 4] = ["Horizontal", "Vertical", "Bola", "Texto"];
 pub const TEXT: u8 = 3;
 
 /// Desenha encostado a `x` pela direita e centrado em `cy`; devolve onde
-/// começa, à esquerda. `k` vai de 0 a 1 quando começa a carregar.
-pub fn draw(c: &mut Canvas, x: f32, cy: f32, level: u8, k: f32, style: u8, percent: bool) -> f32 {
-    let (line, fill) = if level <= 15 { (0xf0876a, 0x8a3a26) } else { (0x8f8c82, 0x57554e) };
+/// começa, à esquerda. `k` vai de 0 a 1 quando começa a carregar; `ink` é a cor
+/// da barra.
+#[allow(clippy::too_many_arguments)]
+pub fn draw(c: &mut Canvas, x: f32, cy: f32, level: u8, k: f32, style: u8, percent: bool, ink: u32) -> f32 {
+    let calm = if ink == FG { 0x8f8c82 } else { ink };
+    let (line, fill) = if level <= 15 { (0xf0876a, 0x8a3a26) } else { (calm, 0x57554e) };
     let (line, fill) = (mix(line, 0x7fc08a, k), mix(fill, 0x2f6b41, k));
     let part = level.min(100) as f32 / 100.0;
     let number = level.to_string();
@@ -17,7 +20,7 @@ pub fn draw(c: &mut Canvas, x: f32, cy: f32, level: u8, k: f32, style: u8, perce
     let bolt = |c: &mut Canvas, bx: f32| {
         if k > 0.1 {
             let h = 9.0 * k;
-            c.bolt(bx - 0.35 * h, cy - h / 2.0, h, FG);
+            c.bolt(bx - 0.35 * h, cy - h / 2.0, h, ink);
         }
     };
     match style {
@@ -31,7 +34,7 @@ pub fn draw(c: &mut Canvas, x: f32, cy: f32, level: u8, k: f32, style: u8, perce
             if !percent {
                 return left;
             }
-            c.text(&number, left - 4.0, cy, 1.0, 12.0, SemiBold, 0.0, FG);
+            c.text(&number, left - 4.0, cy, 1.0, 12.0, SemiBold, 0.0, ink);
             left - 4.0 - number.len() as f32 * 7.6
         }
         2 => {
@@ -42,12 +45,12 @@ pub fn draw(c: &mut Canvas, x: f32, cy: f32, level: u8, k: f32, style: u8, perce
                 bolt(c, left + 9.0);
                 return left;
             }
-            c.text(&number, left + 9.0, cy, 0.5, if level > 99 { 6.5 } else { 8.5 }, Bold, 0.0, FG);
+            c.text(&number, left + 9.0, cy, 0.5, if level > 99 { 6.5 } else { 8.5 }, Bold, 0.0, ink);
             bolt(c, left - 6.0);
             left - 10.0 * k
         }
         TEXT => {
-            c.text(&format!("{number}%"), x, cy, 1.0, 12.5, SemiBold, 0.0, if level <= 15 || k > 0.5 { line } else { FG });
+            c.text(&format!("{number}%"), x, cy, 1.0, 12.5, SemiBold, 0.0, if level <= 15 || k > 0.5 { line } else { ink });
             let left = x - number.len() as f32 * 8.0 - 11.5;
             bolt(c, left - 5.0);
             left - 9.0 * k
@@ -61,7 +64,7 @@ pub fn draw(c: &mut Canvas, x: f32, cy: f32, level: u8, k: f32, style: u8, perce
             let inner = w - 4.0;
             c.rect_clip(left + 2.0, cy - 5.5, inner, 11.0, 3.2, inner * part, fill);
             if percent {
-                c.text(&number, left + w / 2.0 - 4.0 * k, cy, 0.5, 9.5, Bold, 0.0, FG);
+                c.text(&number, left + w / 2.0 - 4.0 * k, cy, 0.5, 9.5, Bold, 0.0, ink);
                 bolt(c, left + w - 8.2);
             } else {
                 bolt(c, left + w / 2.0);

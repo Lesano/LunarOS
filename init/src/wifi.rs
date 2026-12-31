@@ -21,6 +21,8 @@ pub const LOG: &str = "/run/wifi.log";
 const SOCKET: &str = "/run/wifi.sock";
 const DEV: &str = "wlan0";
 const SAVED: &str = "/data/wifi";
+/// Endereços escolhidos à mão: rede, tabulação, "ip máscara router dns"
+const MANUAL: &str = "/data/wifi.ip";
 
 const NLM_REQUEST: u16 = 1;
 const NLM_ACK: u16 = 4;
@@ -341,6 +343,14 @@ struct State {
     note: String,
     /// Geração da antena a que se ligou
     era: u8,
+    mhz: u32,
+    /// Velocidade, em Mb/s; só se mede com a página à vista
+    speed: u32,
+    look: Option<Instant>,
+    lease: Option<net::Lease>,
+    /// A última palavra-passe tentada, para recomeçar sem a voltar a pedir
+    tried: Option<(String, String)>,
+    manual: HashMap<String, String>,
     nets: Vec<Network>,
     /// Palavras-passe das redes que já ligaram
     saved: HashMap<String, String>,
@@ -373,13 +383,24 @@ impl Shared {
         };
         // Tabulações e mudanças de linha separam os campos
         let safe = |t: &str| t.replace(|c: char| c.is_control(), " ");
-        let mut t = format!("{}\t{phase}\t{}\t{}\n", if s.on { "on" } else { "off" }, safe(&s.ssid), safe(&s.note));
+        let on = s.phase == Phase::Connected;
+        let mac = fs::read_to_string(format!("/sys/class/net/{DEV}/address")).unwrap_or_default();
+        let link = s.lease.as_ref().filter(|_| on).map_or("\t\t\t".into(), |l| {
+            let [router, dns] = [l.router, l.dns.first().copied()].map(|a| a.map_or(String::new(), |a| a.to_string()));
+            format!("{}\t{}\t{router}\t{dns}", l.ip, l.mask)
+        });
+        let speed = if on { s.speed } else { 0 };
+        let state = if s.on { "on" } else { "off" };
+        let mut t = format!("{state}\t{phase}\t{}\t{}\t{link}\t{}\t{speed}\n", safe(&s.ssid), safe(&s.note), mac.trim());
         for n in &s.nets {
             let saved = s.saved.contains_key(&n.ssid);
             // A mesma rede pode ter várias antenas: conta aquela em que se está
             let mine = s.phase == Phase::Connected && s.ssid == n.ssid && s.era > 0;
-            let era = if mine { s.era } else { n.era };
-            t += &format!("{}\t{}\t{}\t{era}\t{}\n", n.dbm, n.secure as u8, saved as u8, safe(&n.ssid));
+            let (era, mhz) = if mine { (s.era, s.mhz) } else { (n.era, n.mhz) };
+            // 0 aberta, 1 WPA2, 2 segurança antiga
+            let lock = if !n.secure { 0 } else if n.rsn.is_some() { 1 } else { 2 };
+            let manual = s.manual.get(&n.ssid).map_or("", String::as_str);
+            t += &format!("{}\t{lock}\t{}\t{era}\t{mhz}\t{manual}\t{}\n", n.dbm, saved as u8, safe(&n.ssid));
         }
         let tmp = format!("{STATUS}.novo");
         let _ = fs::write(&tmp, t).and_then(|_| fs::rename(&tmp, STATUS));
@@ -387,24 +408,73 @@ impl Shared {
 
     /// Lê as redes guardadas assim que o espaço de dados estiver pronto.
     fn load(&self) {
-        let t = fs::read_to_string(SAVED).unwrap_or_default();
-        let nets = t.lines().filter_map(|l| l.split_once('\t')).map(|(s, p)| (s.to_string(), p.to_string()));
-        self.update(|s| s.saved.extend(nets));
+        let read = |path| -> Vec<(String, String)> {
+            let t = fs::read_to_string(path).unwrap_or_default();
+            t.lines().filter_map(|l| l.split_once('\t')).map(|(s, p)| (s.to_string(), p.to_string())).collect()
+        };
+        self.update(|s| {
+            s.saved.extend(read(SAVED));
+            s.manual.extend(read(MANUAL).into_iter().filter(|(_, m)| net::Lease::manual(m).is_some()));
+        });
+    }
+
+    /// Altera o que está guardado e escreve-o.
+    fn keep(&self, change: impl FnOnce(&mut State)) {
+        let text = |m: &HashMap<String, String>| -> String {
+            m.iter().filter(|(n, _)| !n.contains(char::is_control)).map(|(n, p)| format!("{n}\t{p}\n")).collect()
+        };
+        let (mut saved, mut manual) = (String::new(), String::new());
+        self.update(|s| {
+            change(s);
+            (saved, manual) = (text(&s.saved), text(&s.manual));
+        });
+        if fs::read_to_string(crate::part::DATA_READY).is_ok_and(|t| t.trim() == "ok") {
+            for (path, t) in [(SAVED, saved), (MANUAL, manual)] {
+                if fs::read_to_string(path).unwrap_or_default() == t {
+                    continue;
+                }
+                if let Err(e) = write_private(path, &t) {
+                    log(format!("guardar redes: {e}"));
+                }
+            }
+        }
     }
 
     fn remember(&self, ssid: &str, pass: &str) {
-        let mut text = String::new();
-        self.update(|s| {
+        self.keep(|s| {
             s.saved.insert(ssid.to_string(), pass.to_string());
-            for (n, p) in s.saved.iter().filter(|(n, _)| !n.contains(char::is_control)) {
-                text += &format!("{n}\t{p}\n");
+        });
+    }
+
+    /// Esquece a rede; devolve se era a que estava em uso.
+    fn forget(&self, ssid: &str) -> bool {
+        let mut mine = false;
+        self.keep(|s| {
+            s.saved.remove(ssid);
+            s.manual.remove(ssid);
+            s.tried.take_if(|t| t.0 == ssid);
+            mine = s.ssid == ssid;
+            if mine {
+                (s.phase, s.ssid, s.note, s.lease) = (Phase::Idle, String::new(), String::new(), None);
             }
         });
-        if fs::read_to_string(crate::part::DATA_READY).is_ok_and(|t| t.trim() == "ok") {
-            if let Err(e) = write_private(SAVED, &text) {
-                log(format!("guardar rede: {e}"));
-            }
+        log("rede esquecida");
+        mine
+    }
+
+    /// Endereço à mão, ou automático com texto vazio. Devolve se há que
+    /// recomeçar a ligação em uso.
+    fn address(&self, ssid: &str, text: &str) -> bool {
+        if !text.is_empty() && net::Lease::manual(text).is_none() {
+            log("endereço à mão recusado");
+            return false;
         }
+        let mut mine = false;
+        self.keep(|s| {
+            let old = if text.is_empty() { s.manual.remove(ssid) } else { s.manual.insert(ssid.into(), text.into()) };
+            mine = s.ssid == ssid && s.phase != Phase::Idle && old.as_deref().unwrap_or("") != text;
+        });
+        mine
     }
 
     fn current(&self, turn: u32) -> bool {
@@ -421,7 +491,7 @@ impl Shared {
 }
 
 /// Só o sistema lê; a troca é atómica, para não perder nada a meio.
-fn write_private(path: &str, text: &str) -> io::Result<()> {
+pub fn write_private(path: &str, text: &str) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let tmp = format!("{path}.novo");
     let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
@@ -452,15 +522,19 @@ fn install(nl: &Netlink, index: u32, mac: Option<[u8; 6]>, idx: u8, cipher: u8, 
     nl.request(CMD_NEW_KEY, 0, &b).map(|_| ())
 }
 
-/// Força do sinal da ligação em uso, em dBm.
-fn signal(nl: &Netlink, index: u32, bssid: [u8; 6]) -> Option<i32> {
+/// Força do sinal da ligação em uso, em dBm, e velocidade em Mb/s (0 se o
+/// rádio não a disser).
+fn signal(nl: &Netlink, index: u32, bssid: [u8; 6]) -> Option<(i32, u32)> {
     let mut b = attr(ATTR_IFINDEX, &index.to_le_bytes());
     b.extend(attr(ATTR_MAC, &bssid));
     let r = nl.request(CMD_GET_STATION, 0, &b).ok()?;
     let info = r.iter().find_map(|(_, m)| find(m, ATTR_STA_INFO))?;
     // Média, ou só o último pacote
     let s = find(info, 13).or_else(|| find(info, 7))?;
-    Some(*s.first()? as i8 as i32).filter(|d| (-120..0).contains(d))
+    // Receber ou enviar, o que for maior; vem em centenas de kb/s
+    let rate = |k| find(info, k).and_then(|r| find(r, 5)).map_or(0, num);
+    let speed = rate(14).max(rate(8)) / 10;
+    Some((*s.first()? as i8 as i32, speed)).filter(|(d, _)| (-120..0).contains(d))
 }
 
 /// Liga e fica a manter a ligação. O erro é o texto a mostrar.
@@ -502,7 +576,11 @@ fn session(sh: &Arc<Shared>, turn: u32, n: &Network, pass: &str) -> Result<(), S
     while sh.current(turn) {
         if ready && heard.elapsed() >= Duration::from_secs(2) {
             heard = Instant::now();
-            if let Some(d) = signal(&nl, index, n.bssid) {
+            if let Some((d, speed)) = signal(&nl, index, n.bssid) {
+                let watched = |s: &State| s.speed != speed && s.look.is_some_and(|t| t.elapsed() < Duration::from_secs(5));
+                if watched(&sh.state.lock().unwrap()) {
+                    sh.update(|s| s.speed = speed);
+                }
                 let old = sh.state.lock().unwrap().nets.iter().find(|x| x.ssid == n.ssid).map(|x| x.dbm);
                 // Oscila sempre um pouco: só interessa o que se nota
                 if old.is_some_and(|o| (o - d).abs() >= 3) {
@@ -584,26 +662,46 @@ fn session(sh: &Arc<Shared>, turn: u32, n: &Network, pass: &str) -> Result<(), S
 
 /// Endereço e hora; depois renova o endereço enquanto a ligação durar.
 fn addresses(sh: &Shared, turn: u32, mac: [u8; 6], ssid: String, pass: String) {
-    let mut clock = false;
+    let (mut clock, mut first) = (false, true);
     while sh.current(turn) {
         let mut wait = 10;
-        match net::dhcp(DEV, mac) {
+        let manual = sh.state.lock().unwrap().manual.get(&ssid).and_then(|m| net::Lease::manual(m));
+        let by_hand = manual.is_some();
+        let got = match manual {
+            Some(l) => net::apply(DEV, &l).map(|_| l),
+            None => net::dhcp(DEV, mac),
+        };
+        match got {
             Ok(l) if sh.current(turn) => {
                 log(format!("endereço {} por {} s, router {:?}", l.ip, l.seconds, l.router));
                 sh.remember(&ssid, &pass);
-                sh.report(turn, Phase::Connected, "Ligado");
+                sh.update(|s| s.lease = Some(l.clone()));
+                if clock || !by_hand || first {
+                    sh.report(turn, Phase::Connected, "Ligado");
+                }
+                first = false;
                 if !clock {
                     match net::clock() {
-                        Ok(()) => (clock, _) = (true, log("internet a funcionar, relógio acertado")),
-                        Err(e) => log(format!("relógio por acertar: {e}")),
+                        Ok(()) => {
+                            clock = true;
+                            log("internet a funcionar, relógio acertado");
+                            sh.report(turn, Phase::Connected, "Ligado");
+                        }
+                        Err(e) => {
+                            log(format!("relógio por acertar: {e}"));
+                            // À mão, o mais certo é haver um número trocado
+                            if by_hand {
+                                sh.report(turn, Phase::Connected, "Ligado, sem internet");
+                            }
+                        }
                     }
                 }
-                wait = if clock { (l.seconds / 2).clamp(60, 86_400) } else { 60 };
+                wait = if clock && by_hand { 86_400 } else if clock { (l.seconds / 2).clamp(60, 86_400) } else { 60 };
             }
             Ok(_) => return,
             Err(e) => {
-                log(format!("DHCP: {e}"));
-                sh.report(turn, Phase::Connecting, "Sem endereço, a tentar de novo");
+                log(format!("endereço: {e}"));
+                sh.report(turn, Phase::Connecting, "O router não dá endereço");
             }
         }
         let end = Instant::now() + Duration::from_secs(wait as u64);
@@ -617,10 +715,11 @@ fn connect(sh: &Arc<Shared>, ssid: &str, pass: Option<String>) {
     let turn = sh.turn.fetch_add(1, Ordering::SeqCst) + 1;
     let (net, known) = {
         let s = sh.state.lock().unwrap();
-        (s.nets.iter().find(|n| n.ssid == ssid).cloned(), s.saved.get(ssid).cloned())
+        let tried = s.tried.as_ref().filter(|t| t.0 == ssid).map(|t| t.1.clone());
+        (s.nets.iter().find(|n| n.ssid == ssid).cloned(), s.saved.get(ssid).cloned().or(tried))
     };
-    let era = net.as_ref().map_or(0, |n| n.era);
-    sh.update(|s| (s.ssid, s.era) = (ssid.to_string(), era));
+    let (era, mhz) = net.as_ref().map_or((0, 0), |n| (n.era, n.mhz));
+    sh.update(|s| (s.ssid, s.era, s.mhz, s.lease, s.speed) = (ssid.to_string(), era, mhz, None, 0));
     let Some(n) = net else {
         return sh.report(turn, Phase::Failed, "A rede já não está ao alcance");
     };
@@ -628,6 +727,7 @@ fn connect(sh: &Arc<Shared>, ssid: &str, pass: Option<String>) {
     if n.secure && !(8..=63).contains(&pass.len()) {
         return sh.report(turn, Phase::Failed, "A palavra-passe tem 8 a 63 caracteres");
     }
+    sh.update(|s| s.tried = Some((ssid.to_string(), pass.clone())));
     sh.report(turn, Phase::Connecting, "A ligar…");
     let sh = sh.clone();
     thread::spawn(move || {
@@ -638,7 +738,7 @@ fn connect(sh: &Arc<Shared>, ssid: &str, pass: Option<String>) {
             if sh.current(turn) && !e.contains("alavra-passe") {
                 log(format!("{} MHz: {e}; tenta {} MHz", n.mhz, other.mhz));
                 disconnect();
-                sh.update(|s| s.era = other.era);
+                sh.update(|s| (s.era, s.mhz) = (other.era, other.mhz));
                 r = session(&sh, turn, other, &pass);
             }
         }
@@ -659,11 +759,14 @@ fn demo(sh: &Shared, sock: &UnixDatagram) {
         thread::sleep(Duration::from_millis(100));
     }
     sh.load();
-    let net = |ssid: &str, dbm, secure, era| Network { ssid: ssid.into(), dbm, mhz: 2412, secure, era, spare: None, bssid: [0; 6], rsn: None };
+    let net = |ssid: &str, dbm, secure, era| Network { ssid: ssid.into(), dbm, mhz: 2412, secure, era, spare: None, bssid: [0; 6], rsn: secure.then(Vec::new) };
     sh.update(|s| {
         s.phase = Phase::Idle;
         s.nets = vec![net("Casa", -45, true, 5), net("Café aberto", -62, false, 4), net("Vizinho", -83, true, 0)];
     });
+    let given = |s: &State, ssid: &str| {
+        net::Lease::manual(s.manual.get(ssid).map_or("192.168.1.20 255.255.255.0 192.168.1.1 192.168.1.1", String::as_str))
+    };
     let mut buf = [0; 512];
     while let Ok(n) = sock.recv(&mut buf) {
         let t = String::from_utf8_lossy(&buf[..n]).to_string();
@@ -680,13 +783,23 @@ fn demo(sh: &Shared, sock: &UnixDatagram) {
                     let open = s.nets.iter().any(|n| n.ssid == ssid && !n.secure);
                     if open || pass == Some("Lunar123") || s.saved.contains_key(&ssid) {
                         good = true;
-                        (s.phase, s.note) = (Phase::Connected, "Ligado".into());
+                        (s.phase, s.note, s.era, s.mhz, s.speed) = (Phase::Connected, "Ligado".into(), 5, 5180, 433);
+                        s.lease = given(s, &ssid);
                     } else {
                         (s.phase, s.note) = (Phase::Failed, "Palavra-passe errada".into());
                     }
                 });
                 if good {
                     sh.remember(&ssid, pass.unwrap_or(""));
+                }
+            }
+            Some("forget") => {
+                sh.forget(l.next().unwrap_or(""));
+            }
+            Some("ip") => {
+                let ssid = l.next().unwrap_or("");
+                if sh.address(ssid, l.next().unwrap_or("")) {
+                    sh.update(|s| s.lease = given(s, ssid));
                 }
             }
             _ => {}
@@ -707,6 +820,12 @@ pub fn run() {
             ssid: String::new(),
             note: String::new(),
             era: 0,
+            mhz: 0,
+            speed: 0,
+            look: None,
+            lease: None,
+            tried: None,
+            manual: HashMap::new(),
             nets: Vec::new(),
             saved: HashMap::new(),
         }),
@@ -749,6 +868,19 @@ pub fn run() {
                 Some("connect") => {
                     let ssid = l.next().unwrap_or("").to_string();
                     connect(&sh, &ssid, l.next().map(str::to_string));
+                }
+                Some("look") => sh.state.lock().unwrap().look = Some(Instant::now()),
+                Some("forget") => {
+                    if sh.forget(l.next().unwrap_or("")) {
+                        sh.turn.fetch_add(1, Ordering::SeqCst);
+                        disconnect();
+                    }
+                }
+                Some("ip") => {
+                    let ssid = l.next().unwrap_or("").to_string();
+                    if sh.address(&ssid, l.next().unwrap_or("")) {
+                        connect(&sh, &ssid, None);
+                    }
                 }
                 _ => {}
             }

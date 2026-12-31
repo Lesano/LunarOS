@@ -4,7 +4,7 @@ use crate::apps::{title, Act, View};
 use crate::draw::Weight::*;
 use crate::cat::Cat;
 use crate::pin::{Entry, Pad, KINDS};
-use crate::{panel, about, battery, face, hw, look, theme, wall, widgets, BG, FG, MUTED, SURFACE};
+use crate::{hardware, panel, about, battery, face, hw, look, theme, wall, widgets, BG, FG, MUTED, SURFACE};
 use std::fs;
 use std::io::Write;
 use std::time::Duration;
@@ -275,6 +275,7 @@ enum Step {
     Code,
     Gesture,
     Sound,
+    Hardware,
     Panel,
     /// Confirma o código actual antes de o trocar por outra forma ou tirar
     Check(Option<u8>),
@@ -287,6 +288,8 @@ pub struct App {
     step: Step,
     pad: Pad,
     editor: panel::Editor,
+    /// A lanterna está acesa, para a página do hardware
+    pub lamp: bool,
     /// Onde pôr o fundo: 0 os dois, 1 bloqueio, 2 início
     target: u8,
     /// Toques seguidos no cartão do LunarOS
@@ -302,7 +305,7 @@ impl App {
     /// De quanto em quanto tempo a página se redesenha sozinha.
     pub fn refresh(&self) -> Option<Duration> {
         match self.step {
-            Step::About => Some(Duration::from_secs(1)),
+            Step::About | Step::Hardware => Some(Duration::from_secs(1)),
             Step::Battery => Some(Duration::from_secs(2)),
             Step::Cat => Some(Duration::from_millis(33)),
             _ => None,
@@ -381,12 +384,13 @@ impl App {
                 return self.editor.act(a, s);
             }
             Act::Mode(i) => s.mode = i,
+            Act::HardwarePage => self.go(Step::Hardware),
             Act::SoundPage => self.go(Step::Sound),
             Act::Sound(i) => s.sounds ^= 1 << i,
             Act::Labels => s.labels = !s.labels,
             Act::Percent => s.percent = !s.percent,
             Act::Back => self.go(match self.step {
-                Step::Look | Step::Battery | Step::Safe | Step::Sound | Step::About => Step::None,
+                Step::Look | Step::Battery | Step::Safe | Step::Sound | Step::Hardware | Step::About => Step::None,
                 Step::Cat => Step::About,
                 Step::Wall | Step::Face | Step::Colors | Step::Icons | Step::Bar | Step::Panel => Step::Look,
                 Step::Code | Step::Gesture => Step::Safe,
@@ -573,6 +577,7 @@ impl App {
             Step::Code => return Self::draw_code(v, s),
             Step::Gesture => return Self::draw_gesture(v, s),
             Step::Panel => return self.editor.draw(v, s),
+            Step::Hardware => return hardware::draw(v, self.lamp),
             Step::Sound => return Self::draw_sound(v, s),
             Step::About => return about::draw(v),
             Step::Cat => {
@@ -601,17 +606,18 @@ impl App {
             ("Bateria", hw::state(power).0, "M4 7.5h13a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2zM22 11v2M5.5 11v2M9 11v2", Act::BatteryPage),
             ("Ecrã e bloqueio", pin, "M6 11h12v9H6zM8.5 11V7.5a3.5 3.5 0 0 1 7 0V11", Act::SafePage),
             ("Som e vibração", "Sons do sistema e das teclas", "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11", Act::SoundPage),
+            ("Hardware", "Experimentar cada peça", "M7 7h10v10H7zM10 10h4v4h-4zM9.500 3v4M14.500 3v4M9.500 17v4M14.500 17v4M3 9.500h4M3 14.500h4M17 9.500h4M17 14.500h4", Act::HardwarePage),
             ("Sobre", "Sistema e aparelho", "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5.5M12 7.6v.1", Act::AboutPage),
         ];
-        let mut y = 128.0;
+        let mut y = 118.0;
         for (name, about, icon, act) in rows {
-            card(v, y, 76.0);
-            v.c.icon(icon, 34.0, y + 26.0, 24.0, FG);
-            v.c.text(name, 74.0, y + 28.0, 0.0, 16.0, SemiBold, 0.0, FG);
-            v.c.text(about, 74.0, y + 50.0, 0.0, 13.0, Regular, 0.0, MUTED);
-            v.c.icon("M9 5l7 7-7 7", 336.0, y + 28.0, 20.0, MUTED);
-            v.zone([16.0, y, 358.0, 76.0], act);
-            y += 88.0;
+            card(v, y, 70.0);
+            v.c.icon(icon, 34.0, y + 23.0, 24.0, FG);
+            v.c.text(name, 74.0, y + 25.0, 0.0, 16.0, SemiBold, 0.0, FG);
+            v.c.text(about, 74.0, y + 47.0, 0.0, 13.0, Regular, 0.0, MUTED);
+            v.c.icon("M9 5l7 7-7 7", 336.0, y + 25.0, 20.0, MUTED);
+            v.zone([16.0, y, 358.0, 70.0], act);
+            y += 78.0;
         }
         let space = if storage() { free("/data") } else { "Sem armazenamento: nada fica guardado".into() };
         v.c.text(&space, 195.0, y + 6.0, 0.5, 13.0, Regular, 0.0, MUTED);

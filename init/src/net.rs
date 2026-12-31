@@ -6,11 +6,12 @@ use std::net::{Ipv4Addr, UdpSocket};
 use std::os::fd::AsRawFd;
 use std::time::Duration;
 
+#[derive(Clone)]
 pub struct Lease {
     pub ip: Ipv4Addr,
-    mask: Ipv4Addr,
+    pub mask: Ipv4Addr,
     pub router: Option<Ipv4Addr>,
-    dns: Vec<Ipv4Addr>,
+    pub dns: Vec<Ipv4Addr>,
     server: Option<Ipv4Addr>,
     pub seconds: u32,
 }
@@ -55,6 +56,19 @@ fn set(sock: &UdpSocket, dev: &str, request: u32, ip: Ipv4Addr) -> io::Result<()
     }
 }
 
+impl Lease {
+    /// Escolhido à mão: "ip máscara router dns". Recusa o que não faz sentido.
+    pub fn manual(t: &str) -> Option<Self> {
+        let v: Vec<Ipv4Addr> = t.split(' ').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+        let &[ip, mask, router, dns] = v.as_slice() else { return None };
+        let [i, m, g] = [ip, mask, router].map(u32::from);
+        let solid = m.leading_ones() + m.trailing_zeros() == 32 && (8..=30).contains(&m.leading_ones());
+        let host = |a: u32| a & !m != 0 && a & !m != !m;
+        let good = solid && host(i) && host(g) && i & m == g & m && i != g && !ip.is_loopback() && !ip.is_multicast();
+        (good && !dns.is_unspecified()).then(|| Self { ip, mask, router: Some(router), dns: vec![dns], server: None, seconds: 0 })
+    }
+}
+
 /// Tira o endereço da interface; as rotas vão com ele.
 pub fn clear(dev: &str) {
     if let Ok(s) = UdpSocket::bind("0.0.0.0:0") {
@@ -62,7 +76,7 @@ pub fn clear(dev: &str) {
     }
 }
 
-fn apply(dev: &str, l: &Lease) -> io::Result<()> {
+pub fn apply(dev: &str, l: &Lease) -> io::Result<()> {
     let s = UdpSocket::bind("0.0.0.0:0")?;
     set(&s, dev, libc::SIOCSIFADDR as _, l.ip)?;
     set(&s, dev, libc::SIOCSIFNETMASK as _, l.mask)?;
@@ -204,6 +218,23 @@ pub fn clock() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn endereco_a_mao() {
+        let ok = |t: &str| Lease::manual(t).is_some();
+        assert!(ok("192.168.1.50 255.255.255.0 192.168.1.1 1.1.1.1"));
+        assert!(ok("10.2.3.4 255.0.0.0 10.0.0.1 10.0.0.1"));
+        for bad in [
+            "192.168.1.50 255.255.255.0 192.168.2.1 1.1.1.1", // router de outra rede
+            "192.168.1.255 255.255.255.0 192.168.1.1 1.1.1.1",
+            "192.168.1.1 255.255.255.0 192.168.1.1 1.1.1.1",
+            "192.168.1.50 255.0.255.0 192.168.1.1 1.1.1.1",
+            "192.168.1.50 255.255.255.0 192.168.1.1",
+            "192.168.1 255.255.255.0 192.168.1.1 1.1.1.1",
+        ] {
+            assert!(!ok(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn dhcp_ida_e_volta() {

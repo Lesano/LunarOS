@@ -13,6 +13,7 @@ mod charm;
 mod display;
 mod draw;
 mod face;
+mod hardware;
 mod hw;
 mod input;
 mod island;
@@ -2001,6 +2002,18 @@ impl Ui {
                 _ => self.toggle_bt(),
             },
             SETTINGS => {
+                if let Act::Try(t) = a {
+                    match t {
+                        hardware::SPEAKER => self.play("ligar-cabo"),
+                        hardware::BUZZ => self.buzz.play(250),
+                        _ => {
+                            self.on[TORCH] = !self.on[TORCH];
+                            self.on[TORCH] &= hw::torch(self.on[TORCH]);
+                            (self.qs_l, self.bars) = (None, None);
+                        }
+                    }
+                }
+                self.prefs_app.lamp = self.on[TORCH];
                 // Ao escolher, ouve-se logo como fica
                 match a {
                     Act::Gesture(i) => self.chime(0, &format!("abrir:{i}")),

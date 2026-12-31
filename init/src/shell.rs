@@ -25,6 +25,7 @@ wifi             o que o Wi-Fi fez desde o arranque
 scan             procura redes Wi-Fi
 sound [start]    placa de som; com start, liga o processador de áudio
 beep [1 a 5]     tom de um segundo no altifalante, sempre baixo
+finger [seg]     vê se o leitor de impressões responde
 naps             quanto dormiu com o ecrã apagado
 bluetooth        o que o Bluetooth fez desde o arranque
 time <segundos>  acerta o relógio (segundos desde 1970, UTC)
@@ -225,6 +226,7 @@ fn execute(cmd: &str, args: &[&str]) -> io::Result<()> {
             r
         }
         "formats" => crate::sound::formats(),
+        "finger" => crate::finger::probe(args.first().and_then(|a| a.parse().ok()).unwrap_or(3)),
         "beep" => crate::sound::beep(args.first().and_then(|a| a.parse().ok()).unwrap_or(1)),
         "naps" => fs::read_to_string("/run/sono.log").map(|t| print!("{t}")),
         "bluetooth" => fs::read_to_string(crate::bt::LOG).map(|t| print!("{t}")),

@@ -54,6 +54,9 @@ pub enum Act {
     Labels,
     Vibrate,
     SoundPage,
+    HardwarePage,
+    /// Experimentar uma peça: lugar em hardware
+    Try(u8),
     /// Som, vibração ou silêncio
     Mode(u8),
     // Arrumar as definições rápidas

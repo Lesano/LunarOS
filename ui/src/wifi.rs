@@ -13,6 +13,9 @@ use tiny_skia::Pixmap;
 const ERROR: u32 = 0xf0876a;
 const LIST_Y: f32 = 142.0;
 const ROW_H: f32 = 64.0;
+const PAD_Y: f32 = 426.0;
+const SAVE_Y: f32 = 680.0;
+
 fn level(dbm: i32) -> i32 {
     if dbm > -60 { 3 } else if dbm > -75 { 2 } else { 1 }
 }
@@ -31,8 +34,52 @@ pub struct Net {
     dbm: i32,
     secure: bool,
     saved: bool,
+    /// Segurança antiga, a que não se consegue ligar
+    old: bool,
     /// Wi-Fi 4, 5…; 0 quando não se sabe
     era: u8,
+    mhz: u32,
+    /// Endereço escolhido à mão, "ip máscara router dns"; vazio se automático
+    manual: String,
+}
+
+impl Net {
+    fn channel(&self) -> u32 {
+        match self.mhz {
+            2484 => 14,
+            m @ 2412..=2472 => (m - 2407) / 5,
+            m => m.saturating_sub(5000) / 5,
+        }
+    }
+}
+
+const NUMBERS: [&str; 4] = ["Endereço IP", "Máscara", "Router", "DNS"];
+const PAD: [char; 12] = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '<'];
+
+/// O que falta corrigir num endereço; vazio se está bem.
+fn wrong(v: &[String; 4]) -> &'static str {
+    let Some(a) = v.iter().map(|t| t.parse::<std::net::Ipv4Addr>().ok().map(u32::from)).collect::<Option<Vec<_>>>() else {
+        return "Cada campo tem quatro números, como 192.168.1.50";
+    };
+    let (ip, mask, router) = (a[0], a[1], a[2]);
+    let host = |x: u32| x & !mask != 0 && x & !mask != !mask;
+    match () {
+        _ if mask.leading_ones() + mask.trailing_zeros() != 32 || !(8..=30).contains(&mask.leading_ones()) => "A máscara costuma ser 255.255.255.0",
+        _ if ip & mask != router & mask => "O endereço e o router têm de ser da mesma rede",
+        _ if ip == router => "Esse endereço é o do router",
+        _ if !host(ip) || !host(router) || matches!(ip >> 24, 127 | 224..) => "Esse endereço está reservado",
+        _ if a[3] == 0 => "Falta o DNS; pode ser o do router",
+        _ => "",
+    }
+}
+
+/// Página do endereço de uma rede.
+struct Edit {
+    by_hand: bool,
+    values: [String; 4],
+    at: usize,
+    /// Só se queixa depois de tentar guardar
+    tried: bool,
 }
 
 #[derive(Clone, PartialEq, Default, Debug)]
@@ -41,6 +88,10 @@ pub struct Status {
     phase: String,
     ssid: String,
     note: String,
+    /// Endereço, máscara, router e DNS da ligação
+    link: [String; 4],
+    mac: String,
+    speed: u32,
     nets: Vec<Net>,
 }
 
@@ -48,22 +99,27 @@ impl Status {
     fn parse(t: &str) -> Option<Self> {
         let mut lines = t.lines();
         let f: Vec<&str> = lines.next()?.split('\t').collect();
-        let &[on, phase, ssid, note] = f.as_slice() else { return None };
+        let &[on, phase, ssid, note, ip, mask, router, dns, mac, speed] = f.as_slice() else { return None };
         let mut nets: Vec<Net> = lines
             .filter_map(|l| {
-                let mut f = l.splitn(5, '\t');
+                let mut f = l.splitn(7, '\t');
+                let dbm = f.next()?.parse().ok()?;
+                let lock = f.next()?;
                 Some(Net {
-                    dbm: f.next()?.parse().ok()?,
-                    secure: f.next()? == "1",
+                    dbm,
+                    secure: lock != "0",
+                    old: lock == "2",
                     saved: f.next()? == "1",
                     era: f.next()?.parse().ok()?,
+                    mhz: f.next()?.parse().ok()?,
+                    manual: f.next()?.into(),
                     ssid: f.next()?.to_string(),
                 })
             })
             .collect();
         // A rede em uso fica em primeiro; as outras já vêm por força do sinal
         nets.sort_by_key(|n| n.ssid != ssid);
-        Some(Self { on: on == "on", phase: phase.into(), ssid: ssid.into(), note: note.into(), nets })
+        Some(Self { on: on == "on", phase: phase.into(), ssid: ssid.into(), note: note.into(), link: [ip, mask, router, dns].map(String::from), mac: mac.into(), speed: speed.parse().ok()?, nets })
     }
 
     pub fn joining(&self) -> bool {
@@ -95,6 +151,15 @@ impl Status {
 pub enum Key {
     Switch,
     Net(usize),
+    /// Informações da rede
+    Info(usize),
+    Join,
+    Forget,
+    Address,
+    ByHand(bool),
+    Field(usize),
+    Pad(char),
+    Save,
     Back,
     Show,
     Board(keyboard::Key),
@@ -103,7 +168,7 @@ pub enum Key {
 impl Key {
     /// Teclas que agem ao pousar o dedo, para se escrever depressa.
     pub fn instant(self) -> bool {
-        matches!(self, Key::Board(k) if k != keyboard::Key::Enter)
+        matches!(self, Key::Pad(_)) || matches!(self, Key::Board(k) if k != keyboard::Key::Enter)
     }
 }
 
@@ -111,6 +176,11 @@ pub struct Page {
     pub status: Status,
     /// Rede para a qual se pede a palavra-passe
     asking: Option<String>,
+    /// Rede com as informações abertas
+    info: Option<String>,
+    edit: Option<Edit>,
+    /// Já tocou uma vez em esquecer
+    sure: bool,
     pass: String,
     show: bool,
     keyboard: Keyboard,
@@ -121,6 +191,9 @@ impl Default for Page {
         Self {
             status: Status::default(),
             asking: None,
+            info: None,
+            edit: None,
+            sure: false,
             pass: String::new(),
             show: false,
             keyboard: Keyboard::new("Ligar", keyboard::Extras::None),
@@ -146,7 +219,10 @@ fn short(t: &str, max: usize) -> String {
 impl Page {
     /// Lê o estado publicado; devolve se mudou.
     pub fn refresh(&mut self, visible: bool) -> bool {
-        if visible && self.asking.is_none() && self.status.on && self.status.phase != "a-ligar" {
+        if visible && self.info.is_some() {
+            send("look");
+        }
+        if visible && self.top() && self.status.on && self.status.phase != "a-ligar" {
             use std::time::{SystemTime, UNIX_EPOCH};
             // Com a lista à vista, pede procuras de 10 em 10 segundos
             let t = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |d| d.as_millis());
@@ -167,7 +243,7 @@ impl Page {
     /// Ao abrir o ecrã, começa sempre pela lista.
     /// Está na lista de redes, e não a pedir a palavra-passe?
     pub fn top(&self) -> bool {
-        self.asking.is_none()
+        self.asking.is_none() && self.info.is_none()
     }
 
     pub fn open(&mut self) {
@@ -178,7 +254,7 @@ impl Page {
     }
 
     fn close(&mut self) {
-        self.asking = None;
+        (self.asking, self.info, self.edit, self.sure) = (None, None, None, false);
         self.pass.clear();
         self.show = false;
         self.keyboard.reset();
@@ -189,7 +265,14 @@ impl Page {
     pub fn draw(&mut self, w: usize, hpx: usize, s: f32, fonts: &Fonts) -> Pixmap {
         let mut c = Canvas::new(w, hpx, s, fonts);
         c.fill(SHEET);
+        // A rede das informações pode ter desaparecido entretanto
+        let net = self.info.as_ref().map(|name| self.net(name));
         match self.asking.clone() {
+            _ if net.is_some() => match (&self.edit, &net) {
+                (Some(e), Some(n)) => Self::draw_edit(&mut c, e, &n.ssid),
+                (_, Some(n)) => self.draw_info(&mut c, n),
+                _ => {}
+            },
             Some(ssid) => {
                 self.draw_password(&mut c, &ssid);
                 self.keyboard.paint(&mut c.pm, s, fonts);
@@ -197,6 +280,127 @@ impl Page {
             None => self.draw_list(&mut c, hpx as f32 / s),
         }
         c.pm
+    }
+
+    fn net(&self, name: &str) -> Net {
+        let gone = || Net { ssid: name.into(), dbm: -100, secure: false, saved: false, old: false, era: 0, mhz: 0, manual: String::new() };
+        self.status.nets.iter().find(|n| n.ssid == name).cloned().unwrap_or_else(gone)
+    }
+
+    fn mine(&self, n: &Net) -> bool {
+        n.ssid == self.status.ssid && matches!(self.status.phase.as_str(), "ligado" | "a-ligar")
+    }
+
+    fn title(c: &mut Canvas, t: &str) {
+        c.icon("M15 5l-7 7 7 7", 18.0, 76.0, 24.0, FG);
+        c.text(&short(t, 24), 52.0, 88.0, 0.0, 22.0, Bold, 0.0, FG);
+    }
+
+    fn rows_of(&self, n: &Net) -> Vec<(&'static str, String)> {
+        let st = &self.status;
+        let state = match () {
+            _ if n.ssid == st.ssid && !st.note.is_empty() => st.note.clone(),
+            _ if n.mhz == 0 => "Fora do alcance".into(),
+            _ if n.saved => "Guardada".into(),
+            _ => "Ao alcance".into(),
+        };
+        let mut v = vec![("Estado", state)];
+        if n.mhz > 0 {
+            v.push(("Sinal", format!("{} · {} dBm", ["Fraco", "Médio", "Forte"][level(n.dbm) as usize - 1], n.dbm)));
+            v.push(("Banda", format!("{} · canal {}", if n.mhz > 4900 { "5 GHz" } else { "2,4 GHz" }, n.channel())));
+            v.push(("Segurança", if n.old { "Antiga, não suportada" } else if n.secure { "WPA2" } else { "Nenhuma, rede aberta" }.into()));
+        }
+        if n.era > 0 {
+            v.push(("Geração", format!("Wi-Fi {}", n.era)));
+        }
+        if st.connected() == Some(&n.ssid) {
+            // Sempre presente: se aparecesse depois, empurrava os botões
+            v.push(("Velocidade", if st.speed > 0 { format!("{} Mb/s", st.speed) } else { "A medir…".into() }));
+            v.extend(NUMBERS.into_iter().zip(st.link.iter().cloned()));
+        }
+        v.push(("MAC do telemóvel", st.mac.clone()));
+        v.retain(|r| !r.1.is_empty());
+        v
+    }
+
+    /// Onde começa a linha do endereço, por baixo das informações.
+    fn below(&self, n: &Net) -> f32 {
+        116.0 + self.rows_of(n).len() as f32 * 38.0 + 8.0 + 12.0
+    }
+
+    fn draw_info(&self, c: &mut Canvas, n: &Net) {
+        Self::title(c, &n.ssid);
+        let rows = self.rows_of(n);
+        c.rect(16.0, 116.0, 358.0, rows.len() as f32 * 38.0 + 8.0, 22.0, SURFACE);
+        for (i, (name, value)) in rows.iter().enumerate() {
+            let mid = 120.0 + 38.0 * (i as f32 + 0.5);
+            let bad = i == 0 && n.ssid == self.status.ssid && self.status.phase == "falhou";
+            c.text(name, 34.0, mid, 0.0, 14.0, SemiBold, 0.0, FG);
+            c.text(&short(value, 32), 356.0, mid, 1.0, 13.0, Regular, 0.0, if bad { ERROR } else { MUTED });
+        }
+        if !n.saved && !self.mine(n) {
+            if n.mhz > 0 && !n.old {
+                c.rect(16.0, self.below(n), 358.0, 54.0, 20.0, FG);
+                c.text("Ligar", 195.0, self.below(n) + 27.0, 0.5, 15.0, SemiBold, 0.0, BG);
+            }
+            return;
+        }
+        let y = self.below(n);
+        c.rect(16.0, y, 358.0, 54.0, 20.0, SURFACE);
+        c.text("Mudar o endereço IP", 34.0, y + 27.0, 0.0, 15.0, SemiBold, 0.0, FG);
+        c.text(if n.manual.is_empty() { "Automático" } else { "Manual" }, 334.0, y + 27.0, 1.0, 13.0, Regular, 0.0, MUTED);
+        c.icon("M9 6l6 6-6 6", 338.0, y + 18.0, 18.0, MUTED);
+        let join = !self.mine(n) && n.mhz > 0;
+        let (x, w) = if join { (199.0, 175.0) } else { (16.0, 358.0) };
+        if join {
+            c.rect(16.0, y + 64.0, 175.0, 54.0, 20.0, FG);
+            c.text("Ligar", 103.5, y + 91.0, 0.5, 15.0, SemiBold, 0.0, BG);
+        }
+        c.rect(x, y + 64.0, w, 54.0, 20.0, if self.sure { ERROR } else { SURFACE });
+        let (t, fg) = if self.sure { ("Toca outra vez", BG) } else { ("Esquecer rede", ERROR) };
+        c.text(t, x + w / 2.0, y + 91.0, 0.5, 15.0, SemiBold, 0.0, fg);
+    }
+
+    fn draw_edit(c: &mut Canvas, e: &Edit, ssid: &str) {
+        Self::title(c, "Endereço IP");
+        c.rect(16.0, 116.0, 358.0, 46.0, 18.0, SURFACE);
+        for (i, t) in ["Automático", "Manual"].into_iter().enumerate() {
+            let (x, on) = (20.0 + i as f32 * 175.0, e.by_hand == (i == 1));
+            if on {
+                c.rect(x, 120.0, 175.0, 38.0, 15.0, FG);
+            }
+            c.text(t, x + 87.5, 139.0, 0.5, 14.0, SemiBold, 0.0, if on { BG } else { MUTED });
+        }
+        if !e.by_hand {
+            c.text("O router escolhe o endereço do telemóvel.", 195.0, 196.0, 0.5, 14.0, Regular, 0.0, MUTED);
+            c.text(&format!("Só para a rede {}.", short(ssid, 24)), 195.0, 218.0, 0.5, 13.0, Regular, 0.0, GRIP);
+            return;
+        }
+        for (i, name) in NUMBERS.into_iter().enumerate() {
+            let y = 174.0 + i as f32 * 54.0;
+            let on = i == e.at;
+            c.rect(16.0, y, 358.0, 48.0, 16.0, if on { 0x2b2c34 } else { SURFACE });
+            c.text(name, 34.0, y + 24.0, 0.0, 14.0, SemiBold, 0.0, if on { FG } else { MUTED });
+            c.text(&e.values[i], 352.0, y + 24.0, 1.0, 16.0, Regular, 0.0, FG);
+            if on {
+                c.rect(355.0, y + 14.0, 2.0, 20.0, 1.0, FG);
+            }
+        }
+        let bad = wrong(&e.values);
+        let (t, color) = if e.tried && !bad.is_empty() { (bad, ERROR) } else { ("Escolhe um que mais ninguém use na tua rede", GRIP) };
+        c.text(t, 195.0, 405.0, 0.5, 12.5, Regular, 0.0, color);
+        for (i, k) in PAD.into_iter().enumerate() {
+            let (x, y) = (16.0 + (i % 3) as f32 * 121.0, PAD_Y + (i / 3) as f32 * 62.0);
+            c.rect(x, y, 116.0, 56.0, 18.0, if k.is_ascii_digit() { 0x24252c } else { 0x1a1b20 });
+            match k {
+                '<' => c.icon("M9 6h11v12H9l-6-6zM12.5 9.500l5 5M17.500 9.500l-5 5", x + 47.0, y + 17.0, 22.0, FG),
+                k => {
+                    c.text(&k.to_string(), x + 58.0, y + 28.0, 0.5, 20.0, SemiBold, 0.0, FG);
+                }
+            }
+        }
+        c.rect(16.0, SAVE_Y, 358.0, 54.0, 20.0, FG);
+        c.text("Guardar", 195.0, SAVE_Y + 27.0, 0.5, 15.0, SemiBold, 0.0, BG);
     }
 
     fn draw_password(&self, c: &mut Canvas, ssid: &str) {
@@ -232,7 +436,7 @@ impl Page {
             _ if !st.on => "Desligado",
             _ if st.phase == "a-iniciar" => "A ligar o rádio…",
             _ if st.nets.is_empty() => "A procurar redes…",
-            _ => "Toca numa rede para ligar",
+            _ => "Toca para ligar, ou na seta para mais",
         };
         c.text(note, 24.0, 123.0, 0.0, 14.0, Regular, 0.0, MUTED);
         for (i, n) in st.nets.iter().take(if st.on { Self::rows(h) } else { 0 }).enumerate() {
@@ -257,15 +461,16 @@ impl Page {
             };
             let color = if mine && st.phase == "falhou" { ERROR } else { sub };
             let mid = y + (ROW_H - 8.0) / 2.0;
-            c.text(&short(&n.ssid, 26), 34.0, if line.is_some() { mid - 9.0 } else { mid }, 0.0, 16.0, SemiBold, 0.0, fg);
+            c.text(&short(&n.ssid, 23), 34.0, if line.is_some() { mid - 9.0 } else { mid }, 0.0, 16.0, SemiBold, 0.0, fg);
             if let Some(l) = &line {
                 c.text(&short(l, 40), 34.0, mid + 11.0, 0.0, 12.0, Regular, 0.0, color);
             }
             // Arcos cheios conforme o sinal, os outros esbatidos
-            draw_icon(c, 332.0, mid - 12.0, 24.0, level(n.dbm) as f32, fg, if active { 0xb5b1a6 } else { 0x3a3b44 });
+            draw_icon(c, 300.0, mid - 12.0, 24.0, level(n.dbm) as f32, fg, if active { 0xb5b1a6 } else { 0x3a3b44 });
             if n.secure {
-                c.icon("M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3", 306.0, mid - 9.0, 18.0, sub);
+                c.icon("M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3", 274.0, mid - 9.0, 18.0, sub);
             }
+            c.icon("M9 6l6 6-6 6", 338.0, mid - 10.0, 20.0, sub);
         }
     }
 
@@ -276,6 +481,37 @@ impl Page {
     // --- Toque ------------------------------------------------------------
 
     pub fn hit(&self, p: (f32, f32), h: f32) -> Option<Key> {
+        if let Some(name) = &self.info {
+            if inside(p, 0.0, 60.0, 200.0, 50.0) {
+                return Some(Key::Back);
+            }
+            let Some(e) = &self.edit else {
+                let n = self.net(name);
+                let y = self.below(&n);
+                let (kept, join) = (n.saved || self.mine(&n), !self.mine(&n) && n.mhz > 0 && !n.old);
+                return match () {
+                    _ if !kept => (join && inside(p, 16.0, y, 358.0, 54.0)).then_some(Key::Join),
+                    _ if inside(p, 16.0, y, 358.0, 58.0) => Some(Key::Address),
+                    _ if !inside(p, 16.0, y + 60.0, 358.0, 62.0) => None,
+                    _ if n.mhz > 0 && !self.mine(&n) && p.0 < 195.0 => Some(Key::Join),
+                    _ => Some(Key::Forget),
+                };
+            };
+            if inside(p, 16.0, 112.0, 358.0, 54.0) {
+                return Some(Key::ByHand(p.0 > 195.0));
+            }
+            if !e.by_hand {
+                return None;
+            }
+            if inside(p, 16.0, 171.0, 358.0, 216.0) {
+                return Some(Key::Field(((p.1 - 171.0) / 54.0) as usize));
+            }
+            if inside(p, 14.0, PAD_Y - 3.0, 362.0, 248.0) {
+                let (i, j) = (((p.0 - 14.0) / 121.0) as usize, ((p.1 - PAD_Y + 3.0) / 62.0) as usize);
+                return PAD.get(j.min(3) * 3 + i.min(2)).map(|&k| Key::Pad(k));
+            }
+            return inside(p, 16.0, SAVE_Y, 358.0, 58.0).then_some(Key::Save);
+        }
         if self.asking.is_none() {
             if inside(p, 300.0, 60.0, 90.0, 56.0) {
                 return Some(Key::Switch);
@@ -285,7 +521,7 @@ impl Page {
             }
             let i = ((p.1 - LIST_Y) / ROW_H).floor();
             let n = self.status.nets.len().min(Self::rows(h));
-            return (i >= 0.0 && (i as usize) < n && self.status.on).then_some(Key::Net(i as usize));
+            return (i >= 0.0 && (i as usize) < n && self.status.on).then_some(if p.0 > 326.0 { Key::Info(i as usize) } else { Key::Net(i as usize) });
         }
         if inside(p, 0.0, 60.0, 56.0, 56.0) {
             return Some(Key::Back);
@@ -298,7 +534,72 @@ impl Page {
 
     /// `time` é a hora do toque segundo o kernel: não depende de atrasos.
     pub fn act(&mut self, key: Key, time: Duration) {
+        // Só o segundo toque seguido é que esquece
+        let sure = std::mem::take(&mut self.sure);
         match key {
+            Key::Info(i) => self.info = self.status.nets.get(i).map(|n| n.ssid.clone()),
+            Key::Join => {
+                let Some(i) = self.info.take().and_then(|n| self.status.nets.iter().position(|x| x.ssid == n)) else { return };
+                self.act(Key::Net(i), time);
+            }
+            Key::Forget if !sure => self.sure = true,
+            Key::Forget => {
+                if let Some(name) = self.info.take() {
+                    send(&format!("forget\n{name}"));
+                }
+            }
+            Key::Address => {
+                let Some(n) = self.info.as_ref().map(|n| self.net(n)) else { return };
+                let mut values = self.status.link.clone();
+                if !n.manual.is_empty() {
+                    values.iter_mut().zip(n.manual.split(' ')).for_each(|(v, m)| *v = m.into());
+                } else if self.status.connected() != Some(&n.ssid) || values[0].is_empty() {
+                    values = ["192.168.1.", "255.255.255.0", "192.168.1.1", "192.168.1.1"].map(String::from);
+                }
+                self.edit = Some(Edit { by_hand: !n.manual.is_empty(), values, at: 0, tried: false });
+            }
+            Key::ByHand(on) => {
+                let Some(e) = &mut self.edit else { return };
+                e.by_hand = on;
+                let name = self.info.clone().unwrap_or_default();
+                if !on && !self.net(&name).manual.is_empty() {
+                    send(&format!("ip\n{name}\n"));
+                    self.edit = None;
+                }
+            }
+            Key::Field(i) => {
+                if let Some(e) = &mut self.edit {
+                    e.at = i.min(3);
+                }
+            }
+            Key::Pad(k) => {
+                let Some(e) = &mut self.edit else { return };
+                let v = &mut e.values[e.at];
+                match k {
+                    '<' => {
+                        v.pop();
+                    }
+                    k if v.len() < 15 => v.push(k),
+                    _ => {}
+                }
+            }
+            Key::Save => {
+                let Some(e) = &mut self.edit else { return };
+                e.tried = true;
+                if !wrong(&e.values).is_empty() {
+                    return;
+                }
+                send(&format!("ip\n{}\n{}", self.info.as_deref().unwrap_or(""), e.values.join(" ")));
+                self.edit = None;
+            }
+            // Um teclado a sério também serve para escrever o endereço
+            Key::Board(k) if self.info.is_some() => match k {
+                keyboard::Key::Char(c) if c.is_ascii_digit() || c == '.' => self.act(Key::Pad(c), time),
+                keyboard::Key::Delete => self.act(Key::Pad('<'), time),
+                keyboard::Key::Enter if self.edit.as_ref().is_some_and(|e| e.by_hand) => self.act(Key::Save, time),
+                _ => {}
+            },
+            Key::Back if self.edit.take().is_some() => {}
             Key::Switch => {
                 self.status.on = !self.status.on;
                 self.status.nets.clear();
@@ -307,7 +608,7 @@ impl Page {
             Key::Net(i) => {
                 let Some(n) = self.status.nets.get(i).cloned() else { return };
                 if self.status.connected() == Some(&n.ssid) {
-                    return;
+                    return self.act(Key::Info(i), time);
                 }
                 // Se a guardada falhou, volta a perguntar
                 let failed = self.status.ssid == n.ssid && self.status.phase == "falhou";
@@ -333,6 +634,32 @@ impl Page {
                 }
                 _ => {}
             },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn le_o_estado() {
+        let t = "on\tligado\tCasa\tLigado\t10.0.0.5\t255.0.0.0\t10.0.0.1\t1.1.1.1\t02:00:00:00:00:01\t433\n\
+                 -70\t0\t0\t4\t2437\t\tCafé\tnovo\n-50\t1\t1\t5\t5180\t10.0.0.5 255.0.0.0 10.0.0.1 1.1.1.1\tCasa\n";
+        let s = Status::parse(t).unwrap();
+        assert_eq!((s.nets[0].ssid.as_str(), s.nets[0].channel(), s.speed), ("Casa", 36, 433));
+        assert_eq!((s.nets[1].ssid.as_str(), s.nets[1].channel()), ("Café\tnovo", 6));
+        assert_eq!(s.link[2], "10.0.0.1");
+    }
+
+    #[test]
+    fn enderecos_errados() {
+        let w = |a: [&str; 4]| wrong(&a.map(String::from));
+        assert_eq!(w(["192.168.1.50", "255.255.255.0", "192.168.1.1", "1.1.1.1"]), "");
+        for bad in [["192.168.1.", "255.255.255.0", "192.168.1.1", "1.1.1.1"], ["192.168.2.5", "255.255.255.0", "192.168.1.1", "1.1.1.1"],
+            ["192.168.1.1", "255.255.255.0", "192.168.1.1", "1.1.1.1"], ["192.168.1.255", "255.255.255.0", "192.168.1.1", "1.1.1.1"],
+            ["192.168.1.5", "255.0.255.0", "192.168.1.1", "1.1.1.1"]] {
+            assert_ne!(w(bad), "", "{bad:?}");
         }
     }
 }

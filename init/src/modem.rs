@@ -484,6 +484,41 @@ fn remoteproc() -> Option<PathBuf> {
     })
 }
 
+/// Endereço do rádio (MAC). O telemóvel não o dá, e um novo em cada arranque
+/// gasta os endereços do router, que os guarda um dia inteiro. Sorteia-se um
+/// só vez e fica guardado.
+fn radio_address() -> io::Result<()> {
+    const KEPT: &str = "/data/wifi.mac";
+    // O armazenamento abre ao mesmo tempo; sem ele fica o sorteio do kernel
+    let ready = (0..50).any(|_| {
+        fs::read_to_string(part::DATA_READY).map(|t| t.trim() == "ok").unwrap_or_else(|_| {
+            thread::sleep(Duration::from_millis(100));
+            false
+        })
+    });
+    if !ready {
+        return Err(io::Error::other("sem espaço de dados"));
+    }
+    let kept = fs::read_to_string(KEPT).ok().filter(|t| valid_address(t.trim()));
+    let mac = match kept {
+        Some(t) => t.trim().to_string(),
+        None => {
+            let mut b: [u8; 6] = crate::net::random();
+            // Local e de um só aparelho
+            b[0] = b[0] & 0xfc | 2;
+            let t = b.map(|x| format!("{x:02x}")).join(":");
+            crate::wifi::write_private(KEPT, &t)?;
+            t
+        }
+    };
+    fs::write("/sys/module/ath10k_core/parameters/mac", mac)
+}
+
+fn valid_address(t: &str) -> bool {
+    let b: Vec<_> = t.split(':').filter(|p| p.len() == 2).filter_map(|p| u8::from_str_radix(p, 16).ok()).collect();
+    t.len() == 17 && b.len() == 6 && b[0] & 1 == 0 && b.iter().any(|&x| x != 0)
+}
+
 pub fn run() {
     // Sem modem (QEMU) o serviço fica parado, para o init não o reiniciar
     let mut found = false;
@@ -497,6 +532,9 @@ pub fn run() {
     let ready = if !found {
         Err(io::Error::other("este aparelho não tem modem"))
     } else {
+        if let Err(e) = radio_address() {
+            log(format!("endereço do rádio: {e}"));
+        }
         prepare().and_then(|_| Rmtfs::new())
     };
     let mut rmtfs = match ready {
@@ -558,5 +596,16 @@ pub fn run() {
             last = now;
         }
         thread::sleep(Duration::from_secs(2));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn endereco_do_radio() {
+        assert!(super::valid_address("02:aa:bb:cc:dd:01"));
+        for bad in ["", "03:aa:bb:cc:dd:01", "00:00:00:00:00:00", "02:aa:bb:cc:dd", "02:aa:bb:cc:dd:zz"] {
+            assert!(!super::valid_address(bad), "{bad}");
+        }
     }
 }

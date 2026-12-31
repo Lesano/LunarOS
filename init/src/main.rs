@@ -7,6 +7,7 @@
 mod alpine;
 mod charge;
 mod clock;
+mod finger;
 mod modem;
 mod net;
 mod part;

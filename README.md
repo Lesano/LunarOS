@@ -32,7 +32,8 @@ Todas tiradas do próprio telemóvel.
 - Lanterna e vibração
 - Sons do sistema: cada forma de desbloquear tem o seu, e há carregador, teclas e volume; modos som, vibração e silêncio. O volume tem um limite baixo, porque falta a proteção do altifalante
 - Widgets no início e gesto de voltar nos lados do ecrã
-- Wi-Fi com WPA2 (testado em 2,4 e 5 GHz, com preferência pelos 5), endereço e hora automáticos
+- Wi-Fi com WPA2 (testado em 2,4 e 5 GHz, com preferência pelos 5), endereço e hora automáticos; cada rede tem as suas informações, endereço à mão e "esquecer"
+- Página Hardware: o estado de cada peça, com testes do altifalante, da vibração e da lanterna
 - Bluetooth: teclados, ratos e comandos (só o teclado foi testado com um aparelho verdadeiro), com esquemas português, brasileiro e americano
 - Suspensão com o ecrã apagado e sem cabo
 - Modo de voo e silêncio

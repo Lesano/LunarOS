@@ -7,7 +7,9 @@ use crate::draw::Weight::*;
 use crate::settings::{card, mark, Settings};
 use crate::{lang, look, pin, short, theme, BG, FG, GRIP, MUTED, SURFACE};
 
-pub const PAGES: u8 = 6;
+pub const PAGES: u8 = 8;
+/// Página das redes: quem as desenha é o Wi-Fi
+pub const WIFI: u8 = 2;
 
 fn head(v: &mut View, page: u8, title: &str, about: &str) {
     if page > 0 {
@@ -16,7 +18,7 @@ fn head(v: &mut View, page: u8, title: &str, about: &str) {
     }
     for i in 0..PAGES {
         let w = if i == page { 20.0 } else { 6.0 };
-        let x = 150.0 + i as f32 * 14.0 + if i > page { 14.0 } else { 0.0 };
+        let x = 192.0 - 7.0 * PAGES as f32 + i as f32 * 14.0 + if i > page { 14.0 } else { 0.0 };
         v.c.rect(x, 63.0, w, 6.0, 3.0, if i == page { theme::accent() } else { GRIP });
     }
     v.c.text(title, 24.0, 126.0, 0.0, 28.0, Bold, 0.0, FG);
@@ -65,17 +67,9 @@ pub fn draw(v: &mut View, page: u8, s: &Settings, network: Option<&str>) {
             next(v, "Continuar", true);
         }
         2 => {
-            head(v, page, "Liga-te à internet", "Acerta a hora e deixa instalar programas");
             let on = network.is_some();
-            crate::wifi::draw_icon(v.c, 143.0, 226.0, 104.0, if on { 3.0 } else { 0.0 }, FG, 0x3a3b44);
-            match network {
-                Some(n) => v.c.raw(&short(n, 28), 195.0, 366.0, 0.5, 17.0, SemiBold, 0.0, FG),
-                None => v.c.text("Sem ligação", 195.0, 366.0, 0.5, 17.0, SemiBold, 0.0, MUTED),
-            }
-            card(v, 420.0, 60.0);
-            v.c.text("Escolher rede", 34.0, 450.0, 0.0, 16.0, SemiBold, 0.0, FG);
-            v.c.icon("M9 5l7 7-7 7", 336.0, 440.0, 20.0, MUTED);
-            v.zone([16.0, 420.0, 358.0, 60.0], Act::Wifi);
+            let about = network.map_or("Toca na tua rede".into(), |n| crate::lang::tr("Ligado a {}").replace("{}", &short(n, 28)));
+            head(v, page, "Liga-te à internet", &about);
             next(v, if on { "Continuar" } else { "Agora não" }, on);
         }
         3 => {
@@ -101,6 +95,17 @@ pub fn draw(v: &mut View, page: u8, s: &Settings, network: Option<&str>) {
             next(v, "Continuar", true);
         }
         4 => {
+            head(v, page, "Escolhe o ecrã inicial", "Toca no que gostas mais");
+            look::launchers(v, 190.0, s);
+            next(v, "Continuar", true);
+        }
+        5 => {
+            head(v, page, "Escolhe o relógio", "É o que vês com o telemóvel bloqueado");
+            look::face_mini(v, 184.0, 146.0, s);
+            look::face_chips(v, 184.0 + 146.0 / 390.0 * v.h + 16.0, s);
+            next(v, "Continuar", true);
+        }
+        6 => {
             head(v, page, "Protege o telemóvel", "Escolhe um código, ou deixa para depois");
             const ROW: f32 = 68.0;
             card(v, 200.0, ROW * pin::KINDS.len() as f32);

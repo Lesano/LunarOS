@@ -2,6 +2,7 @@
 //!
 //! Fala com o serviço do init: ordens por socket, estado num ficheiro.
 
+use crate::apps::{Act, View};
 use crate::draw::{Canvas, Fonts, Weight::*};
 use crate::spring::mix;
 use crate::keyboard::{self, Keyboard};
@@ -240,12 +241,12 @@ impl Page {
         }
     }
 
-    /// Ao abrir o ecrã, começa sempre pela lista.
     /// Está na lista de redes, e não a pedir a palavra-passe?
     pub fn top(&self) -> bool {
         self.asking.is_none() && self.info.is_none()
     }
 
+    /// Ao abrir o ecrã, começa sempre pela lista.
     pub fn open(&mut self) {
         self.close();
         if self.status.on {
@@ -441,8 +442,36 @@ impl Page {
             _ => "Toca para ligar, ou na seta para mais",
         };
         c.text(note, 24.0, 123.0, 0.0, 14.0, Regular, 0.0, MUTED);
-        for (i, n) in st.nets.iter().take(if st.on { Self::rows(h) } else { 0 }).enumerate() {
-            let y = LIST_Y + i as f32 * ROW_H;
+        self.draw_nets(c, LIST_Y, Self::rows(h), true);
+    }
+
+    /// As redes na página da preparação, que cabem entre `y` e o botão.
+    pub fn inline(&self, v: &mut View) {
+        const TOP: f32 = 190.0;
+        let st = &self.status;
+        if !st.on {
+            v.c.rect(16.0, TOP, 358.0, ROW_H - 8.0, 20.0, SURFACE);
+            v.c.text("Ligar o Wi-Fi", 34.0, TOP + 28.0, 0.0, 16.0, SemiBold, 0.0, FG);
+            v.c.rect(304.0, TOP + 13.0, 52.0, 30.0, 15.0, 0x3a3b44);
+            v.c.rect(308.0, TOP + 17.0, 22.0, 22.0, 11.0, MUTED);
+            return v.zone([16.0, TOP, 358.0, ROW_H], Act::WifiOn);
+        }
+        if st.nets.is_empty() {
+            draw_icon(v.c, 143.0, 300.0, 104.0, 0.0, FG, 0x3a3b44);
+            return v.c.text("A procurar redes…", 195.0, 440.0, 0.5, 17.0, SemiBold, 0.0, MUTED);
+        }
+        let n = ((v.h - 128.0 - TOP) / ROW_H) as usize;
+        self.draw_nets(v.c, TOP, n, false);
+        for i in 0..st.nets.len().min(n) {
+            v.zone([16.0, TOP + i as f32 * ROW_H, 358.0, ROW_H], Act::Net(i as u8));
+        }
+    }
+
+    /// `more` põe a seta das informações.
+    fn draw_nets(&self, c: &mut Canvas, top: f32, most: usize, more: bool) {
+        let st = &self.status;
+        for (i, n) in st.nets.iter().take(if st.on { most } else { 0 }).enumerate() {
+            let y = top + i as f32 * ROW_H;
             let mine = n.ssid == st.ssid;
             let active = mine && st.phase == "ligado";
             let (fg, sub) = if active { (BG, 0x4a4840) } else { (FG, MUTED) };
@@ -468,11 +497,14 @@ impl Page {
                 c.text(&short(&crate::lang::tr(l), 40), 34.0, mid + 11.0, 0.0, 12.0, Regular, 0.0, color);
             }
             // Arcos cheios conforme o sinal, os outros esbatidos
-            draw_icon(c, 300.0, mid - 12.0, 24.0, level(n.dbm) as f32, fg, if active { 0xb5b1a6 } else { 0x3a3b44 });
+            let right = if more { 0.0 } else { 30.0 };
+            draw_icon(c, 300.0 + right, mid - 12.0, 24.0, level(n.dbm) as f32, fg, if active { 0xb5b1a6 } else { 0x3a3b44 });
             if n.secure {
-                c.icon("M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3", 274.0, mid - 9.0, 18.0, sub);
+                c.icon("M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3", 274.0 + right, mid - 9.0, 18.0, sub);
             }
-            c.icon("M9 6l6 6-6 6", 338.0, mid - 10.0, 20.0, sub);
+            if more {
+                c.icon("M9 6l6 6-6 6", 338.0, mid - 10.0, 20.0, sub);
+            }
         }
     }
 

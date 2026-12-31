@@ -32,7 +32,7 @@ Todas tiradas do próprio telemóvel.
 - Início com páginas, pastas e widgets onde se quiser, ou em Órbita, com as apps a rodar à volta da lua; lista de apps com pesquisa
 - Multitarefa, definições rápidas que se arrumam à vontade, ecrã de bloqueio com PIN, toques ou desenho, treze formas de desbloquear, da aurora boreal ao gatinho que pede festas
 - Avisos que crescem a partir do recorte da câmara
-- Personalização: oito fundos, cinco relógios de bloqueio (um com a fase real da lua), cor de destaque, ícones e menus translúcidos, oito estilos de bateria, barra de estado e modo claro
+- Personalização: oito fundos, doze relógios de bloqueio (com a fase real da lua, por palavras, em órbita…), cor de destaque, ícones e menus translúcidos, oito estilos de bateria, barra de estado e modo claro
 - Carga da bateria até 1 A, parada fora dos 5 a 45 °C, com ecrã próprio quando se carrega desligado
 - Lanterna e vibração
 - Sons do sistema: cada forma de desbloquear tem o seu, e há carregador, teclas, volume e notas leves ao mexer no bloqueio; modos som, vibração e silêncio. O volume tem um limite baixo, porque falta a proteção do altifalante
@@ -41,7 +41,7 @@ Todas tiradas do próprio telemóvel.
 - Wi-Fi com WPA2 (testado em 2,4 e 5 GHz, com preferência pelos 5), endereço e hora automáticos; cada rede tem as suas informações, endereço à mão e "esquecer"
 - Português de Portugal, português do Brasil e inglês, com 20 fusos horários; os textos estão todos em `ui/src/textos.txt`
 - Repor o telemóvel como no primeiro dia, em Definições → Sobre
-- Preparação da primeira vez: idioma, hora, Wi-Fi, aspeto, código e gestos
+- Preparação da primeira vez: idioma, hora, Wi-Fi, aspeto, ecrã inicial, relógio, código e gestos
 - Página Hardware: o estado de cada peça, com testes do altifalante, da vibração e da lanterna
 - Bluetooth: teclados, ratos e comandos (só o teclado foi testado com um aparelho verdadeiro), com esquemas português, brasileiro e americano
 - Suspensão com o ecrã apagado e sem cabo

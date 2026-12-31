@@ -395,6 +395,11 @@ impl App {
         self.guide.is_some()
     }
 
+    /// Está na página das redes da preparação?
+    pub fn choosing_net(&self) -> bool {
+        self.step == Step::Setup(setup::WIFI)
+    }
+
     #[cfg(test)]
     fn page(&self) -> Option<u8> {
         if let Step::Setup(p) = self.step { Some(p) } else { None }
@@ -403,6 +408,23 @@ impl App {
     /// Para onde se vai depois de mexer no código.
     fn code_page(&self) -> Step {
         self.guide.map_or(Step::Code, Step::Setup)
+    }
+
+    /// Lugar da página: as mais fundas entram pela direita. O último é o das
+    /// histórias, que não deslizam.
+    pub fn place(&self) -> (u8, u8, bool) {
+        match &self.step {
+            Step::None => (0, 0, false),
+            Step::Welcome => (0, 1, true),
+            Step::Look | Step::Battery | Step::Safe | Step::Sound | Step::Hardware | Step::Region | Step::About => (1, 0, false),
+            Step::Setup(p) => (2, *p, false),
+            Step::Cat => (3, 0, true),
+            Step::Party => (3, 1, true),
+            Step::Check(_) | Step::Prove => (4, 0, false),
+            Step::New => (4, 1, false),
+            Step::Repeat(_) => (4, 2, false),
+            _ => (3, 2, false),
+        }
     }
 
     /// Página animada, que muda a cada quadro.
@@ -938,7 +960,7 @@ mod tests {
         a.act(Act::PinSet(0), &mut s);
         assert_eq!(a.page(), None);
         a.act(Act::Back, &mut s);
-        assert_eq!(a.page(), Some(4));
+        assert_eq!(a.page(), Some(setup::PAGES - 2));
         a.act(Act::Next, &mut s);
         assert!(!s.done);
         a.act(Act::Next, &mut s);

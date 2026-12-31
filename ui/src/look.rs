@@ -221,16 +221,25 @@ pub fn walls(v: &mut View, s: &Settings, target: u8) {
     }
 }
 
+/// O bloqueio em ponto pequeno, ao meio.
+pub fn face_mini(v: &mut View, y: f32, w: f32, s: &Settings) {
+    mini(v, 195.0 - w / 2.0, y, w, s, Show::Lock);
+}
+
+pub fn face_chips(v: &mut View, y: f32, s: &Settings) {
+    card(v, y, 158.0);
+    chips(v, y + 14.0, &face::STYLES[..4], s.face, Act::Face);
+    chips(v, y + 60.0, &face::STYLES[4..8], s.face.wrapping_sub(4), |i| Act::Face(i + 4));
+    chips(v, y + 106.0, &face::STYLES[8..], s.face.wrapping_sub(8), |i| Act::Face(i + 8));
+}
+
 pub fn faces(v: &mut View, s: &Settings) {
     v.back("Relógio do bloqueio");
-    let w = 136.0;
-    let h = w / 390.0 * v.h;
-    mini(v, 195.0 - w / 2.0, 120.0, w, s, Show::Lock);
-    let mut y = 120.0 + h + 14.0;
-    card(v, y, 112.0);
-    chips(v, y + 14.0, &face::STYLES[..3], s.face, Act::Face);
-    chips(v, y + 60.0, &face::STYLES[3..], s.face.wrapping_sub(3), |i| Act::Face(i + 3));
-    y += 120.0;
+    let w = 118.0;
+    face_mini(v, 120.0, w, s);
+    let mut y = 120.0 + w / 390.0 * v.h + 14.0;
+    face_chips(v, y, s);
+    y += 166.0;
     card(v, y, 104.0);
     chips(v, y + 10.0, &face::SIZES, s.size, Act::Size);
     chips(v, y + 56.0, &face::PLACES, s.place, Act::Place);
@@ -270,9 +279,8 @@ pub fn icons(v: &mut View, s: &Settings) {
     switch(v, y + 300.0, "Nomes dos ícones", s.labels, Act::Labels);
 }
 
-/// Estilo do início, com uma amostra de cada.
-pub fn launcher(v: &mut View, s: &Settings) {
-    v.back("Ecrã inicial");
+/// Os dois ecrãs iniciais lado a lado; devolve onde acabam.
+pub fn launchers(v: &mut View, top: f32, s: &Settings) -> f32 {
     let now = crate::clock();
     let w = 150.0;
     let h = w / 390.0 * v.h;
@@ -280,20 +288,26 @@ pub fn launcher(v: &mut View, s: &Settings) {
         let (x, on) = (34.0 + i as f32 * 172.0, s.launcher == i as u8);
         let mut m = v.c.sub(w, h);
         crate::home::mini(&mut m, s, i as u8, &now, v.h);
-        v.c.image(&m.pm, x, 124.0, w, h, 20.0);
-        v.c.outline(x - 3.0, 121.0, w + 6.0, h + 6.0, 23.0, if on { 2.5 } else { 1.0 }, if on { theme::accent() } else { LINE });
-        v.c.text(name, x + w / 2.0, 124.0 + h + 24.0, 0.5, 16.0, SemiBold, 0.0, if on { FG } else { MUTED });
+        v.c.image(&m.pm, x, top, w, h, 20.0);
+        v.c.outline(x - 3.0, top - 3.0, w + 6.0, h + 6.0, 23.0, if on { 2.5 } else { 1.0 }, if on { theme::accent() } else { LINE });
+        v.c.text(name, x + w / 2.0, top + h + 24.0, 0.5, 16.0, SemiBold, 0.0, if on { FG } else { MUTED });
         if on {
-            v.c.text(about, 195.0, 124.0 + h + 62.0, 0.5, 14.0, Regular, 0.0, MUTED);
+            v.c.text(about, 195.0, top + h + 62.0, 0.5, 14.0, Regular, 0.0, MUTED);
         }
-        v.zone([x - 10.0, 114.0, w + 20.0, h + 50.0], Act::Launcher(i as u8));
+        v.zone([x - 10.0, top - 10.0, w + 20.0, h + 50.0], Act::Launcher(i as u8));
     }
+    top + h + 62.0
+}
+
+/// Estilo do início, com uma amostra de cada.
+pub fn launcher(v: &mut View, s: &Settings) {
+    v.back("Ecrã inicial");
+    let y = launchers(v, 124.0, s) + 28.0;
     let tips: &[&str] = if s.launcher == crate::home::ORBIT {
         &["Roda com o dedo, com balanço", "Toca na lua para veres todas as apps"]
     } else {
         &["Segura um ícone e leva-o para onde quiseres", "Larga-o em cima de outro para fazer uma pasta", "Encosta-o ao lado para mudar de página", "Segura o fundo para pôr widgets"]
     };
-    let y = 124.0 + h + 90.0;
     card(v, y, tips.len() as f32 * 38.0 + 14.0);
     for (i, t) in tips.iter().enumerate() {
         v.c.rect(34.0, y + 23.0 + i as f32 * 38.0, 6.0, 6.0, 3.0, theme::accent());
@@ -320,10 +334,50 @@ pub fn boot(v: &mut View, s: &Settings, t: f32) {
     }
 }
 
+/// Junta imagens do mesmo tamanho numa folha, para ver com os olhos.
+#[cfg(test)]
+pub fn sheet(path: &str, all: &[tiny_skia::Pixmap], cols: usize) {
+    let (w, h) = (all[0].width() as usize, all[0].height() as usize);
+    let mut out = format!("P6\n{} {}\n255\n", w * cols, h * all.len().div_ceil(cols)).into_bytes();
+    for row in all.chunks(cols) {
+        for y in 0..h {
+            for i in 0..cols {
+                match row.get(i) {
+                    Some(pm) => out.extend(pm.data()[y * w * 4..(y + 1) * w * 4].chunks(4).flat_map(|p| [p[2], p[1], p[0]])),
+                    None => out.resize(out.len() + w * 3, 0),
+                }
+            }
+        }
+    }
+    std::fs::write(path, out).unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::draw::{Canvas, Fonts};
+
+    /// Para ver com os olhos: cargo test mostradores -- --ignored
+    #[test]
+    #[ignore]
+    fn mostradores() {
+        let fonts = Fonts::load();
+        let (w, h, s) = (195, 411, 0.5);
+        let mut all = Vec::new();
+        let mut now = crate::clock();
+        for (n, time) in ["10:54", "21:45", "00:00", "16:07"].into_iter().enumerate() {
+            now.time = time.into();
+            for face in 0..face::STYLES.len() as u8 {
+                let s2 = Settings { face, size: [1, 2, 0, 1][n], place: [0, 0, 1, 2][n], light: n == 3, wall_lock: face % 8, ..Settings::default() };
+                s2.apply();
+                let mut c = Canvas::new(w, h, s, &fonts);
+                c.wall(s2.wall_lock);
+                face::draw(&mut c, 823.0, &s2, &now);
+                all.push(c.pm);
+            }
+        }
+        sheet("/tmp/lunar-mostradores.ppm", &all, 12);
+    }
 
     /// Para ver com os olhos: cargo test amostras -- --ignored
     /// Deixa em /tmp/lunar-amostras.ppm os relógios e as páginas.
@@ -378,17 +432,6 @@ mod tests {
             pad.draw(&mut v, top);
             all.push(c.pm);
         }
-        while all.len() % 8 != 0 {
-            all.push(Canvas::new(w, h, s, &fonts).pm);
-        }
-        let mut out = format!("P6\n{} {}\n255\n", w * 8, h * (all.len() / 8)).into_bytes();
-        for row in all.chunks(8) {
-            for y in 0..h {
-                for pm in row {
-                    out.extend(pm.data()[y * w * 4..(y + 1) * w * 4].chunks(4).flat_map(|p| [p[2], p[1], p[0]]));
-                }
-            }
-        }
-        std::fs::write("/tmp/lunar-amostras.ppm", out).unwrap();
+        sheet("/tmp/lunar-amostras.ppm", &all, 8);
     }
 }

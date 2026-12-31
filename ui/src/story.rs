@@ -60,22 +60,32 @@ impl Welcome {
         let at = |a: f32, b: f32, c: f32| { let m = a + (b - a) * up; m + (c - m) * out };
         let float = 6.0 * (t * 1.2).sin() * up * (1.0 - out);
         let (cy, r) = (at(v.h / 2.0 - 50.0, v.h * 0.38, 270.0) + float, at(60.0, 92.0, 58.0));
-        v.c.moon(195.0, cy, r, 1.0 - 0.38 * out, 0x24252c, FG);
-        let marks = up * (1.0 - out);
-        cat::craters(v.c, 195.0, cy, r / 92.0, mix(FG, BG, 0.1 * marks));
-        // De vez em quando abre os olhos e pisca um: há aqui mais do que uma lua
-        let peek = (t - 3.4).rem_euclid(6.6);
-        if t > 3.4 && peek < 1.5 && out == 0.0 {
-            let open = ramp(peek, 0.0, 0.2) * (1.0 - ramp(peek, 1.3, 0.2));
+        // A cara e as crateras desfazem-se antes de a sombra lhes chegar
+        let calm = 1.0 - ramp(out, 0.0, 0.3);
+        v.c.moon(195.0, cy, r, 1.0 - 0.38 * ramp(out, 0.3, 0.7), 0x24252c, FG);
+        let k = r / 92.0;
+        if up * calm > 0.0 {
+            cat::craters(v.c, 195.0, cy, k, mix(FG, BG, 0.1 * up * calm));
+        }
+        // Acorda, fica a olhar para quem chegou e de vez em quando pisca um olho
+        let face = ramp(t, 1.9, 0.5) * calm;
+        if face > 0.0 {
+            let (ink, wink) = (mix(FG, BG, face), (t - 3.6).rem_euclid(5.2));
+            // Fecha e abre sem saltos; fora do piscar, `shut` é 0
+            let shut = |from: f32, long: f32| ramp(wink, from, 0.12) * (1.0 - ramp(wink, from + long, 0.16));
             for side in [-1.0, 1.0] {
-                let ex = 195.0 + side * 34.0;
-                if side > 0.0 && (0.6..0.95).contains(&peek) {
-                    v.c.icon("M5 11c2 5 12 5 14 0", ex - 17.0, cy - 25.0, 34.0, BG);
+                let ex = 195.0 + side * 34.0 * k;
+                let closed = if side > 0.0 { shut(0.0, 0.6) } else { 0.0 }.max(shut(2.6, 0.12));
+                let tall = 20.0 * (1.0 - closed) * ramp(t, 1.9, 0.35);
+                if tall > 5.0 {
+                    v.c.rect(ex - 8.0 * k, cy - (8.0 + tall / 2.0) * k, 16.0 * k, tall * k, 8.0f32.min(tall / 2.0) * k, ink);
                 } else {
-                    let tall = (20.0 * open).max(1.0);
-                    v.c.rect(ex - 8.0, cy - 8.0 - tall / 2.0, 16.0, tall, 8.0f32.min(tall / 2.0), mix(FG, BG, open));
+                    v.c.icon("M5 11c2 5 12 5 14 0", ex - 17.0 * k, cy - 25.0 * k, 34.0 * k, ink);
                 }
+                let cheek = mix(FG, PINK, 0.6 * face);
+                v.c.rect(ex + (side * 22.0 - 11.0) * k, cy + 14.0 * k, 22.0 * k, 11.0 * k, 5.5 * k, cheek);
             }
+            v.c.icon("M6 10c2 5 10 5 12 0", 195.0 - 17.0 * k, cy + 4.0 * k, 34.0 * k, ink);
         }
         // O cumprimento em cada idioma, um a seguir ao outro
         let turn = (t - 1.3).max(0.0) / 2.2;
@@ -187,5 +197,34 @@ impl Party {
             v.c.rect(135.0, end - 2.0, 120.0, 4.0, 2.0, mix(BG, FG, then));
         }
         v.zone([20.0, 130.0, 350.0, v.h - 260.0], Act::Pet);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::{Canvas, Fonts};
+
+    /// Para ver com os olhos: cargo test fotogramas -- --ignored
+    #[test]
+    #[ignore]
+    fn fotogramas() {
+        let fonts = Fonts::load();
+        let (w, h, s) = (195, 411, 0.5);
+        let mut all = Vec::new();
+        let mut shot = |f: &dyn Fn(&mut View)| {
+            let mut c = Canvas::new(w, h, s, &fonts);
+            f(&mut View { c: &mut c, zones: &mut Vec::new(), h: 823.0 });
+            all.push(c.pm);
+        };
+        let hello = Welcome::new();
+        for (t, out) in [(0.1, 0.0), (1.2, 0.0), (2.0, 0.0), (3.0, 0.0), (3.66, 0.0), (3.9, 0.0), (5.0, 0.1), (5.0, 0.2), (5.0, 0.4), (5.0, 0.6), (5.0, 0.8), (5.0, 1.0)] {
+            shot(&|v| hello.frame(v, t, out));
+        }
+        let end = Party::new();
+        for t in [0.3, 0.9, 1.2, 1.3, 1.35, 1.4, 1.5, 1.6, 1.7, 1.8, 2.4, 3.4] {
+            shot(&|v| end.frame(v, t));
+        }
+        crate::look::sheet("/tmp/lunar-historias.ppm", &all, 12);
     }
 }

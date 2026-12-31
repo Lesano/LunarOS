@@ -95,6 +95,9 @@ pub enum Act {
     Trace,
     Digit(char),
     Wifi,
+    /// Rede da lista, na preparação; e ligar o Wi-Fi a partir de lá
+    Net(u8),
+    WifiOn,
     // Relógio
     Tab(u8),
     Go,

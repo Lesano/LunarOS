@@ -478,7 +478,6 @@ Escolhe o teu idioma | Choose your language | Escolha o seu idioma
 Onde estás? | Where are you? | Onde você está?
 Para a hora ficar certa, também no verão | So the time is right, in summer too
 Liga-te à internet | Connect to the internet | Conecte-se à internet
-Acerta a hora e deixa instalar programas | It sets the time and lets you install programs | Acerta a hora e permite instalar programas
 Sem ligação | Not connected | Sem conexão
 Escolhe o aspeto | Choose the look | Escolha o visual
 Podes mudar tudo depois, em Personalização | You can change it all later in Personalisation | Você pode mudar tudo depois, em Personalização
@@ -556,3 +555,46 @@ baixinho, como a lua | quiet as the moon
 Mexer no bloqueio | Touching the lock screen | Mexer no bloqueio
 Notas leves na Água, nos Raios de luz e nas Cores | Soft notes in Water, Light rays and Colours | Notas leves na Água, nos Raios de luz e nas Cores
 A funcionar | Working | Funcionando
+
+# Relógios do bloqueio e números por extenso
+Anéis | Rings
+Palavras | Words
+Céu | Sky
+Cartões | Cards
+Ao lado | Aside
+meia-noite | midnight
+meio-dia | noon
+em ponto | o'clock
+zero | zero
+um | one
+uma | one
+dois | two
+duas | two
+três | three
+quatro | four
+cinco | five
+seis | six
+sete | seven
+oito | eight
+nove | nine
+dez | ten
+onze | eleven
+doze | twelve
+treze | thirteen
+catorze | fourteen | quatorze
+quinze | fifteen
+dezasseis | sixteen | dezesseis
+dezassete | seventeen | dezessete
+dezoito | eighteen
+dezanove | nineteen | dezenove
+vinte | twenty
+trinta | thirty
+quarenta | forty
+cinquenta | fifty
+Toca na tua rede | Tap your network | Toque na sua rede
+Ligado a {} | Connected to {} | Conectado a {}
+Ligar o Wi-Fi | Turn on Wi-Fi
+Escolhe o ecrã inicial | Choose a home screen | Escolha a tela inicial
+Toca no que gostas mais | Tap the one you like best | Toque no que você mais gosta
+Escolhe o relógio | Choose the clock | Escolha o relógio
+É o que vês com o telemóvel bloqueado | You see it when the phone is locked | É o que você vê com o celular bloqueado

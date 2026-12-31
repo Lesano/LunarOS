@@ -498,6 +498,58 @@ fn clock_now() -> Duration {
 }
 
 /// Põe `src` (com transparência) por cima de `dst`; `alpha` vai de 0 a 256.
+/// Como uma página dá lugar a outra.
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    Ahead,
+    Back,
+    Fade,
+}
+
+/// Troca de página dentro das definições e da preparação.
+struct Turn {
+    old: Pixmap,
+    way: Way,
+    /// Conta só depois de a página nova estar desenhada
+    start: Option<Instant>,
+    /// Já com a suavização, de 0 a 1
+    k: f32,
+    /// Quanto anda a página de trás: na preparação vão lado a lado
+    depth: f32,
+}
+
+impl Turn {
+    const TIME: f32 = 0.3;
+
+    /// Linha `y` das duas páginas. Só copia, para nunca faltar tempo.
+    fn row(&self, y: usize, dst: &mut [u8], new: &Pixmap) {
+        let row = dst.len();
+        let (old, new) = (&self.old.data()[y * row..][..row], &new.data()[y * row..][..row]);
+        let (back, front, k) = match self.way {
+            Way::Fade => {
+                dst.copy_from_slice(old);
+                return blend(dst, new, (self.k * 256.0) as u16);
+            }
+            Way::Ahead => (old, new, self.k),
+            Way::Back => (new, old, 1.0 - self.k),
+        };
+        let cols = (row / 4) as f32;
+        // Onde começa a página da frente, e quanto já fugiu a de trás
+        let edge = ((cols * (1.0 - k)) as usize).min(row / 4) * 4;
+        let off = ((cols * k * self.depth) as usize * 4).min(row - edge);
+        dst[..edge].copy_from_slice(&back[off..off + edge]);
+        dst[edge..].copy_from_slice(&front[..row - edge]);
+        if self.depth < 1.0 {
+            // Sombra da folha que passa por cima
+            const SHADE: usize = 24;
+            for (i, p) in dst[edge.saturating_sub(SHADE * 4)..edge].chunks_exact_mut(4).rev().enumerate() {
+                let k = 256 - 90 * (SHADE - i) as u16 / SHADE as u16;
+                p[..3].iter_mut().for_each(|c| *c = (*c as u16 * k >> 8) as u8);
+            }
+        }
+    }
+}
+
 fn blend(dst: &mut [u8], src: &[u8], k: u16) {
     if k >= 256 {
         return dst.copy_from_slice(src);
@@ -621,6 +673,8 @@ struct Ui {
     h: f32,
     fonts: Fonts,
     home: home::Home,
+    /// Página das definições a dar lugar a outra
+    turn: Option<Turn>,
     /// Folha da janela anterior, para as páginas animadas não pedirem outra
     spare: Option<Pixmap>,
     /// Onde e quando soou a última nota de mexer no bloqueio
@@ -754,6 +808,7 @@ impl Ui {
             fonts: Fonts::load(),
             home: home::Home::default(),
             spare: None,
+            turn: None,
             rubbed: ((0.0, 0.0), Instant::now()),
             app: 0,
             // O primeiro (Wi-Fi) vem do serviço
@@ -1045,7 +1100,10 @@ impl Ui {
             BT => self.bt.draw(&mut v, self.prefs.keys),
             SETTINGS => {
                 self.prefs_app.network = self.wifi.status.connected().map(String::from);
-                self.prefs_app.draw(&mut v, &self.prefs, self.battery)
+                self.prefs_app.draw(&mut v, &self.prefs, self.battery);
+                if self.prefs_app.choosing_net() {
+                    self.wifi.inline(&mut v);
+                }
             }
             app => {
                 apps::title(&mut v, APPS[app].0);
@@ -1310,6 +1368,9 @@ impl Ui {
                 // O terminal só refaz as linhas que mudaram
                 Some(l) if self.app == TERMINAL => self.term.render(l, false, &self.fonts),
                 Some(_) => {}
+            }
+            if let Some(t) = &mut self.turn {
+                t.start.get_or_insert_with(Instant::now);
             }
         }
         if self.qs.pos > 0.0 && self.qs_l.is_none() {
@@ -1758,6 +1819,9 @@ impl Ui {
         }
         let under = |y: usize, dst: &mut [u8]| {
             if self.win.covers() {
+                if let (Some(t), Some(l)) = (&self.turn, &self.win_l) {
+                    return t.row(y, dst, l);
+                }
                 return dst.copy_from_slice(at(&self.win_l, y, row));
             }
             if self.rec.pos >= 1.0 {
@@ -1950,8 +2014,44 @@ impl Ui {
     }
 
     /// Toque dentro de uma app.
+    /// Se a página mudou, a antiga `was` fica para sair do ecrã.
+    fn turn_page(&mut self, was: Option<Pixmap>, place: (u8, u8, bool)) {
+        let now = self.prefs_app.place();
+        let Some(old) = was.filter(|_| now != place && self.win.covers() && !self.off) else { return };
+        let way = match () {
+            _ if now.2 || place.2 => Way::Fade,
+            _ if now > place => Way::Ahead,
+            _ => Way::Back,
+        };
+        let depth = if self.prefs_app.guiding() { 1.0 } else { 0.3 };
+        self.turn = Some(Turn { old, way, start: None, k: 0.0, depth });
+    }
+
+    /// Passa das definições para o Wi-Fi ou o Bluetooth, ou de volta, como se
+    /// fossem mais uma página.
+    fn hop(&mut self, app: usize, was: Option<Pixmap>) {
+        self.page_from = app != SETTINGS;
+        (self.app, self.win_l) = (app, None);
+        self.touched = Instant::now();
+        if let Some(old) = was.filter(|_| self.win.covers() && !self.off) {
+            let way = if self.page_from { Way::Ahead } else { Way::Back };
+            self.turn = Some(Turn { old, way, start: None, k: 0.0, depth: 0.3 });
+        }
+    }
+
+    /// Devolve se há uma troca de página a decorrer.
+    fn tick_turn(&mut self) -> bool {
+        let Some(t) = &mut self.turn else { return false };
+        let x = t.start.map_or(0.0, |s| s.elapsed().as_secs_f32() / Turn::TIME);
+        t.k = ease(x.min(1.0));
+        if x >= 1.0 || self.app < WIFI && self.app != SETTINGS || !self.win.covers() || self.off {
+            self.spare = self.turn.take().map(|t| t.old);
+        }
+        true
+    }
+
     fn app_act(&mut self, a: Act, time: Duration, at: (f32, f32)) {
-        self.win_l = None;
+        let was = self.win_l.take();
         match self.app {
             CLOCK => self.clock_app.act(a),
             CALC => self.calc.act(a),
@@ -1964,14 +2064,21 @@ impl Ui {
                 self.forget_home();
             }
             SETTINGS if a == Act::Wifi => {
-                self.shoot();
                 self.wifi.open();
-                self.launch(WIFI, [16.0, self.h - 136.0, 83.5, 96.0, 0.0]);
+                self.hop(WIFI, was);
             }
             SETTINGS if a == Act::Bluetooth => {
-                self.shoot();
                 self.bt.open();
-                self.launch(BT, [16.0, self.h - 136.0, 83.5, 96.0, 0.0]);
+                self.hop(BT, was);
+            }
+            // Na preparação as redes estão na página; só a palavra-passe e as
+            // informações é que precisam do ecrã todo
+            SETTINGS if matches!(a, Act::Net(_) | Act::WifiOn) => {
+                self.wifi.act(if let Act::Net(i) = a { wifi::Key::Net(i as usize) } else { wifi::Key::Switch }, time);
+                (self.qs_l, self.bars) = (None, None);
+                if !self.wifi.top() {
+                    self.hop(WIFI, was);
+                }
             }
             BT => match a {
                 Act::Back => self.leave_page(),
@@ -1984,6 +2091,7 @@ impl Ui {
                 _ => self.toggle_bt(),
             },
             SETTINGS => {
+                let place = self.prefs_app.place();
                 if let Act::Try(t) = a {
                     match t {
                         hardware::SPEAKER => self.play("ligar-cabo"),
@@ -2019,6 +2127,10 @@ impl Ui {
                 }
                 if a == Act::Next && self.prefs_app.party() {
                     self.chime(3, "ronrom");
+                }
+                self.turn_page(was, place);
+                if self.prefs_app.choosing_net() && place != self.prefs_app.place() {
+                    self.wifi.open();
                 }
             }
             _ => {}
@@ -2503,7 +2615,8 @@ impl Ui {
     /// Sai do Wi-Fi ou do Bluetooth para onde se estava antes.
     fn leave_page(&mut self) {
         if self.page_from {
-            self.launch(SETTINGS, self.home_rect());
+            let was = self.win_l.take();
+            self.hop(SETTINGS, was);
         } else {
             self.drawer.go(false);
             self.drawer.drag(0.0);
@@ -2562,6 +2675,9 @@ impl Ui {
             return self.leave_page();
         }
         self.wifi.act(k, time);
+        if self.wifi.top() && self.page_from && self.prefs_app.choosing_net() {
+            return self.leave_page();
+        }
         self.win_l = None;
         if k == wifi::Key::Switch {
             self.qs_l = None;
@@ -2595,7 +2711,7 @@ impl Ui {
     }
 
     fn wifi_visible(&self) -> bool {
-        self.app == WIFI && self.win.open && !self.off && !self.lock.open
+        (self.app == WIFI || self.app == SETTINGS && self.prefs_app.choosing_net()) && self.win.open && !self.off && !self.lock.open
     }
 
     /// Tecla de um teclado externo, para o que estiver à vista.
@@ -3411,9 +3527,11 @@ impl Ui {
             self.prefs_app.hold();
         }
         self.tell_lock();
+        let place = self.prefs_app.place();
         let (turned, over) = self.prefs_app.advance();
         if turned {
-            self.win_l = None;
+            let was = self.win_l.take();
+            self.turn_page(was, place);
             splash = true;
         }
         if over {
@@ -3468,6 +3586,7 @@ impl Ui {
             self.island.hold(Duration::from_secs(20));
             (self.win_l, e) = (None, true);
         }
+        e |= self.tick_turn();
         if self.clock_left() == Some(Duration::ZERO) {
             self.spare = self.win_l.take();
             e = true;
@@ -3530,7 +3649,7 @@ impl Ui {
 
     /// Quando o relógio à vista precisa de novo desenho.
     fn clock_left(&self) -> Option<Duration> {
-        let seen = self.win.open && self.win.anim.is_none() && !self.off && !self.lock.open;
+        let seen = self.win.open && self.win.anim.is_none() && self.turn.is_none() && !self.off && !self.lock.open;
         let every = match self.app {
             CLOCK => self.clock_app.refresh(),
             SETTINGS => self.prefs_app.refresh(),
@@ -3551,7 +3670,7 @@ impl Ui {
     }
 
     fn animating(&self) -> bool {
-        self.telling() ||         self.menu_due.is_some() || self.home_moving() || self.holding() || self.spark.moving() || self.aurora.moving() || self.charm.moving() || self.pad.anim.is_some() || self.pill.anim.is_some() || self.splash.is_some() || self.closing.is_some() || self.lit.is_some() || self.drawer.anim.is_some() || self.win.anim.is_some() || self.qs.anim.is_some() || self.lock.anim.is_some() || self.menu.anim.is_some() || self.menu_was.is_some()
+        self.telling() || self.turn.is_some() || self.menu_due.is_some() || self.home_moving() || self.holding() || self.spark.moving() || self.aurora.moving() || self.charm.moving() || self.pad.anim.is_some() || self.pill.anim.is_some() || self.splash.is_some() || self.closing.is_some() || self.lit.is_some() || self.drawer.anim.is_some() || self.win.anim.is_some() || self.qs.anim.is_some() || self.lock.anim.is_some() || self.menu.anim.is_some() || self.menu_was.is_some()
             || self.rec.anim.is_some() || self.recents.moving() || self.look.moving || self.island.moving() || !self.back.out.still()
     }
 }
@@ -3597,7 +3716,7 @@ fn bench(ui: &mut Ui, screen: &mut display::Display) {
     let home = (ui.prefs.home.clone(), ui.prefs.launcher);
     let keep = (ui.prefs.gesture, ui.lock.pos, ui.lock.open, ui.drawer.pos, ui.qs.pos, ui.eye);
     let mut out = String::from("cena        pintar + mostrar, ms; pior\n");
-    let scenes = ["ola", "festa", "opcao", "parado", "pagina", "orbita", "pasta", "arranque:1", "arranque:3", "arranque:8", "lista", "painel", "lua", "abre:0", "abre:3", "abre:5", "abre:6", "abre:10", "dedo:6", "dedo:7", "dedo:9", "dedo:11", "abre:12", "dedo:12", "botao", "menu", "cod:0", "cod:1", "cod:6", "cod:11"];
+    let scenes = ["ola", "festa", "opcao", "troca", "desfaz", "parado", "pagina", "orbita", "pasta", "arranque:1", "arranque:3", "arranque:8", "lista", "painel", "lua", "abre:0", "abre:3", "abre:5", "abre:6", "abre:10", "dedo:6", "dedo:7", "dedo:9", "dedo:11", "abre:12", "dedo:12", "botao", "menu", "cod:0", "cod:1", "cod:6", "cod:11"];
     for name in scenes {
         let mut line = format!("{name:9}");
         let (mut paint, mut show, mut worst) = (0.0, 0.0, 0f32);
@@ -3605,7 +3724,7 @@ fn bench(ui: &mut Ui, screen: &mut display::Display) {
         ui.prefs.gesture = g.parse().unwrap_or(0);
         ui.lock_l = None;
         ui.demo_home(kind);
-        let story = matches!(kind, "ola" | "festa" | "opcao");
+        let story = matches!(kind, "ola" | "festa" | "opcao" | "troca" | "desfaz");
         if story {
             ui.app = SETTINGS;
             ui.prefs_app.demo(kind);
@@ -3622,6 +3741,14 @@ fn bench(ui: &mut Ui, screen: &mut display::Display) {
                 }
                 "ola" | "festa" => ui.spare = ui.win_l.take(),
                 "opcao" => ui.forget_all(),
+                "troca" | "desfaz" => match &mut ui.turn {
+                    Some(t) => t.k = (t.k + 0.04) % 1.0,
+                    None => {
+                        let old = Pixmap::new(ui.w as u32, ui.hpx as u32).expect("tamanho inválido");
+                        let way = if kind == "troca" { Way::Ahead } else { Way::Fade };
+                        ui.turn = Some(Turn { old, way, start: None, k: 0.0, depth: 0.3 });
+                    }
+                },
                 "pagina" | "orbita" | "pasta" => ui.demo_step(kind, k),
                 "arranque" => {
                     let mut sp = Splash::new(None);
@@ -3658,6 +3785,7 @@ fn bench(ui: &mut Ui, screen: &mut display::Display) {
             std::thread::sleep(Duration::from_millis(4));
         }
         if story {
+            ui.turn = None;
             (ui.app, ui.win, ui.win_l) = (0, window::Window::new(ui.h), None);
             ui.prefs_app.open();
         }

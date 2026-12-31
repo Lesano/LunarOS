@@ -49,6 +49,10 @@ extern "C" {
     fn tzset();
 }
 
+pub fn english() -> bool {
+    NOW.load(Relaxed) == ENGLISH
+}
+
 pub fn set(lang: u8, zone: u8) {
     NOW.store(lang, Relaxed);
     let zone = ZONES[zone as usize % ZONES.len()].1;

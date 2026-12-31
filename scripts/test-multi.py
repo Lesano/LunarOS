@@ -45,6 +45,14 @@ def peak(up, hold=0.1):
         time.sleep(0.05)
     return best
 
+def rise():
+    """Sobe o volume e lê a barra. Zero é uma captura feita com a ilha ainda a
+    abrir, que nada diz do volume: repete."""
+    for _ in range(4):
+        if (n := peak(True)) > 0:
+            return n
+    return n
+
 def seen(name, cond, save=None, limit=6):
     """A ilha só fica um segundo: basta apanhá-la aberta uma vez."""
     end = time.time() + limit
@@ -58,11 +66,13 @@ def seen(name, cond, save=None, limit=6):
 try:
     start()
     expect("começa bloqueado", lock)
-    one = peak(True)
+    one = rise()
     check("volume no bloqueio mostra a ilha", one > 5)
-    two = peak(True)
+    two = rise()
     check("volume sobe", two > one + 1)
     low = peak(False, hold=1.6)
+    if low < 0:  # a ilha fechou antes da primeira captura
+        low = peak(False, hold=1.6)
     check("segurar baixa seguido", 0 <= low < one - 5)
     expect("a ilha recolhe sozinha", lambda a: lock(a) and a(102, 28) == BG)
     swipe(195, 600, 300); expect("desbloqueia", home)

@@ -3,6 +3,7 @@
 use std::ffi::CString;
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::path::Path;
 use std::time::Duration;
 
 /// (nome, dispositivo, tamanho em MB)
@@ -79,6 +80,38 @@ fn try_data() -> io::Result<()> {
     }
 }
 
+/// Pedido de "Repor o telemóvel", deixado pela interface
+const WIPE: &str = ".repor";
+
+/// A limpeza já começou: acaba-se sempre
+const GOING: &str = "a apagar";
+
+/// O pedido traz a hora e só vale para o arranque logo a seguir. Se nessa
+/// altura arrancar outra versão, que não o conhece, não pode ficar à espera.
+fn asked(t: &str, now: i64) -> bool {
+    t == GOING || t.trim().parse::<i64>().is_ok_and(|at| (0..300).contains(&(now - at)))
+}
+
+/// Apaga o que é do utilizador. Ficam o acerto do relógio e o endereço do
+/// Wi-Fi, que são do aparelho. O pedido sai no fim: se faltar a energia a
+/// meio, o arranque seguinte acaba o trabalho.
+fn wipe(dir: &Path) {
+    const KEEP: [&str; 4] = ["lost+found", "relogio", "wifi.mac", WIPE];
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if KEEP.iter().any(|k| e.file_name() == *k) {
+            continue;
+        }
+        let folder = e.file_type().is_ok_and(|t| t.is_dir());
+        if let Err(err) = if folder { fs::remove_dir_all(e.path()) } else { fs::remove_file(e.path()) } {
+            eprintln!("[dados] repor: {}: {err}", e.path().display());
+        }
+    }
+    unsafe { libc::sync() };
+    let _ = fs::remove_file(dir.join(WIPE));
+    unsafe { libc::sync() };
+    println!("[dados] telemóvel reposto");
+}
+
 /// Monta o espaço de dados; o cartão interno demora a aparecer no arranque.
 pub fn mount_data() {
     let mut r = Err(io::ErrorKind::NotFound.into());
@@ -92,6 +125,17 @@ pub fn mount_data() {
     // Antes do aviso: a interface já abre com a hora certa
     if r.is_ok() {
         crate::clock::restore();
+        // Só depois da hora certa: o pedido tem prazo
+        let ask = Path::new(DATA).join(WIPE);
+        if let Ok(t) = fs::read_to_string(&ask) {
+            if asked(&t, unsafe { libc::time(std::ptr::null_mut()) }) {
+                let _ = fs::write(&ask, GOING);
+                wipe(Path::new(DATA));
+            } else {
+                eprintln!("[dados] pedido de reposição antigo: ignorado");
+                let _ = fs::remove_file(&ask);
+            }
+        }
     }
     let _ = fs::write(DATA_READY, r.map_or_else(|e| format!("sem dados: {e}\n"), |_| "ok\n".into()));
 }
@@ -113,4 +157,34 @@ pub fn space() -> Option<(u64, u64)> {
     let ok = fs::read_to_string(DATA_READY).is_ok_and(|t| t.trim() == "ok");
     (ok && unsafe { libc::statvfs(dir.as_ptr(), &mut v) } == 0)
         .then(|| (v.f_blocks as u64 * v.f_frsize as u64 >> 20, v.f_bavail as u64 * v.f_frsize as u64 >> 20))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prazo() {
+        assert!(asked("1000", 1040) && asked(GOING, 99999));
+        assert!(!asked("", 1000) && !asked("1000", 5000) && !asked("1000", 900));
+    }
+
+    #[test]
+    fn repor() {
+        let dir = std::env::temp_dir().join(format!("lunar-repor-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("dados/alpine/etc")).unwrap();
+        fs::write(dir.join("fora"), "x").unwrap();
+        for f in ["definicoes", "wifi", "wifi.mac", "relogio", WIPE, "alpine/etc/passwd"] {
+            fs::write(dir.join("dados").join(f), "x").unwrap();
+        }
+        // Uma ligação para fora não leva ninguém atrás
+        std::os::unix::fs::symlink(&dir, dir.join("dados/ligacao")).unwrap();
+        wipe(&dir.join("dados"));
+        let mut left: Vec<_> = fs::read_dir(dir.join("dados")).unwrap().flatten().map(|e| e.file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["relogio", "wifi.mac"]);
+        assert!(dir.join("fora").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

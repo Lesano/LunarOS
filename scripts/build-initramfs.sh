@@ -13,9 +13,12 @@ ALPINE="$LUNAR/third_party/alpine/base.tar.gz"
 [ -f "$ALPINE" ] || "$LUNAR/scripts/obter-alpine.sh"
 # /dev/console precisa existir antes do devtmpfs; gen_init_cpio cria sem root
 {
-  for d in bin proc sys dev run tmp; do echo "dir /$d 755 0 0"; done
+  for d in bin proc sys dev run tmp devices; do echo "dir /$d 755 0 0"; done
   echo "nod /dev/console 600 0 0 c 5 1"
   echo "file /init $R/init 755 0 0"
+  for d in "$LUNAR"/devices/*/device.conf; do
+    echo "file /devices/$(basename "$(dirname "$d")").conf $d 644 0 0"
+  done
   echo "file /bin/busybox $BB 755 0 0"
   echo "file /alpine.tar.gz $ALPINE 644 0 0"
   echo "file /bin/lunar-ui $R/bin/lunar-ui 755 0 0"

@@ -3,8 +3,7 @@
 use crate::draw::{Canvas, Weight::*};
 use crate::{short, theme, wifi, FG, LINE, MUTED, WIFI_ICON};
 
-pub const MAX: usize = 4;
-pub const H: f32 = 104.0;
+pub const H: f32 = 96.0;
 pub const TOP: f32 = 407.0;
 
 pub const BATTERY: u8 = 0;
@@ -49,11 +48,11 @@ pub fn draw(c: &mut Canvas, id: u8, (x, y, w): (f32, f32, f32), i: &Info) {
     let (l, r) = (x + 18.0, x + w - 18.0);
     c.tile(x, y, w, H);
     if id == POWER || id == LOCK {
-        c.icon(icon, x + w / 2.0 - 15.0, y + 22.0, 30.0, theme::icon());
-        c.text(name, x + w / 2.0, y + 76.0, 0.5, 14.0, SemiBold, 0.0, FG);
+        c.icon(icon, x + w / 2.0 - 15.0, y + 18.0, 30.0, theme::icon());
+        c.text(name, x + w / 2.0, y + 71.0, 0.5, 14.0, SemiBold, 0.0, FG);
         return;
     }
-    c.text(name, l, y + 25.0, 0.0, 13.0, Regular, 0.0, MUTED);
+    c.text(name, l, y + 21.0, 0.0, 13.0, Regular, 0.0, MUTED);
     let (value, about, part) = match id {
         BATTERY => match i.battery {
             Some((n, _)) => (format!("{n}%"), crate::hw::state(i.battery).0.into(), Some(n as f32 / 100.0)),
@@ -73,18 +72,18 @@ pub fn draw(c: &mut Canvas, id: u8, (x, y, w): (f32, f32, f32), i: &Info) {
             None => ("?".into(), String::new(), None),
         },
     };
-    c.text(&value, l, y + 51.0, 0.0, 22.0, SemiBold, 0.0, FG);
-    c.text(&about, l, y + 73.0, 0.0, 12.0, Regular, 0.0, MUTED);
+    c.text(&value, l, y + 45.0, 0.0, 22.0, SemiBold, 0.0, FG);
+    c.text(&about, l, y + 66.0, 0.0, 12.0, Regular, 0.0, MUTED);
     if let Some(p) = part {
-        bar(c, l, y + 86.0, r - l, p);
+        bar(c, l, y + 80.0, r - l, p);
     }
     match (id, i.battery) {
         (WIFI, _) => {
             let dim = theme::map(LINE) | theme::FIXED;
-            wifi::draw_icon(c, r - 26.0, y + 14.0, 26.0, if i.network.is_some() { i.bars as f32 } else { 0.0 }, theme::icon(), dim);
+            wifi::draw_icon(c, r - 26.0, y + 10.0, 26.0, if i.network.is_some() { i.bars as f32 } else { 0.0 }, theme::icon(), dim);
         }
-        (BATTERY, Some((_, true))) => c.bolt(r - 11.0, y + 17.0, 16.0, 0x7fc08a),
+        (BATTERY, Some((_, true))) => c.bolt(r - 11.0, y + 13.0, 16.0, 0x7fc08a),
         (BATTERY, _) => {}
-        _ => c.icon(icon, r - 20.0, y + 16.0, 20.0, theme::icon()),
+        _ => c.icon(icon, r - 20.0, y + 12.0, 20.0, theme::icon()),
     }
 }

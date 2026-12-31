@@ -7,6 +7,7 @@
 //! resultado em `/run/bt.status`.
 
 use std::collections::{HashMap, VecDeque};
+use lunar_device::device;
 use std::fs;
 use std::io::{self, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -430,7 +431,9 @@ impl Radio {
         for _ in 0..100 {
             if let Some(index) = m.first(INDEX_LIST)? {
                 let mut name = [0u8; 260];
-                name[..12].copy_from_slice(b"Mi 8 Lite\0\0\0");
+                let own = device().get("name").unwrap_or("LunarOS").as_bytes();
+                let n = own.len().min(248);
+                name[..n].copy_from_slice(&own[..n]);
                 let (links, ltks, irks) = self.keys();
                 let all = [
                     (SET_NAME, &name[..]), (SET_SSP, &[1][..]), (SET_LE, &[1]), (SET_BONDABLE, &[1]), (SET_CONNECTABLE, &[1]),
@@ -798,7 +801,7 @@ pub fn run() {
         }
         r.load();
         r.common.lock().unwrap().load();
-        if !fs::exists(DRIVER).unwrap_or(false) {
+        if device().get("radio") != Some("wcn3990") || !fs::exists(DRIVER).unwrap_or(false) {
             (r.on, r.phase) = (false, "sem-radio");
             r.publish();
         } else if r.on {

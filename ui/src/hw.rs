@@ -1,5 +1,6 @@
 //! Bateria, brilho e escolha dos núcleos, por /sys.
 
+use lunar_device::device;
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -46,10 +47,18 @@ impl Meter {
     }
 }
 
+/// Largura e altura do recorte da câmara, ao centro em cima; zero se não houver.
+pub fn cutout() -> (f32, f32) {
+    device().numbers("cutout").map_or((0.0, 0.0), |[w, h]| (w, h))
+}
+
 /// Há tensão na entrada USB? É o próprio chip de energia (PM660) que o diz: bit
 /// 4 do registo 0x1310. Só leitura; no debugfs cada registo ocupa 9 letras.
 pub fn plugged() -> Option<bool> {
     use std::os::unix::fs::FileExt;
+    if device().get("pmic") != Some("pm660") {
+        return None;
+    }
     let f = fs::File::open("/sys/kernel/debug/regmap/0-00/registers").ok()?;
     let mut line = [0; 9];
     f.read_exact_at(&mut line, 0x1310 * 9).ok()?;
@@ -79,6 +88,11 @@ fn battery() -> Option<(u8, bool)> {
     })
 }
 
+/// Carga em percentagem.
+pub fn level() -> Option<u8> {
+    battery().map(|b| b.0)
+}
+
 pub struct Backlight(Option<(PathBuf, u32)>);
 
 impl Backlight {
@@ -100,6 +114,16 @@ impl Backlight {
     }
 }
 
+/// Dia e hora locais, para os registos.
+fn stamp() -> String {
+    let tm = unsafe {
+        let (now, mut tm) = (libc::time(std::ptr::null_mut()), std::mem::zeroed::<libc::tm>());
+        libc::localtime_r(&now, &mut tm);
+        tm
+    };
+    format!("{:02}/{:02} {:02}:{:02}", tm.tm_mday, tm.tm_mon + 1, tm.tm_hour, tm.tm_min)
+}
+
 /// Suspende o telemóvel, com um alarme para daqui a `limit` segundos. Volta
 /// quando ele acorda e diz quanto tempo dormiu.
 pub fn suspend(limit: u64) -> Duration {
@@ -117,11 +141,18 @@ pub fn suspend(limit: u64) -> Duration {
     let (level, start) = (battery().map_or(0, |b| b.0), now());
     let r = fs::write("/sys/power/state", "freeze");
     let slept = now() - start;
+    // Mal acorda, o medidor ainda mostra a corrente de quando dormia
+    let ma = gauge("current_now").map_or(0, |a| (a / 1000.0) as i32);
     let _ = fs::write(alarm, "0");
-    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open("/run/sono.log") {
+    // Em /data, para sobreviver a uma noite que acabe sem bateria
+    let log = if crate::settings::storage() { "/data/sono.log" } else { "/run/sono.log" };
+    if fs::metadata(log).is_ok_and(|m| m.len() > 32 * 1024) {
+        let _ = fs::rename(log, format!("{log}.1"));
+    }
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(log) {
         use std::io::Write;
         let after = battery().map_or(0, |b| b.0);
-        let _ = writeln!(f, "[{}] dormiu {} s, bateria {level}% -> {after}% {}", start.as_secs(), slept.as_secs(), r.err().map_or(String::new(), |e| e.to_string()));
+        let _ = writeln!(f, "{} dormiu {} s, bateria {level}% -> {after}%, {ma} mA {}", stamp(), slept.as_secs(), r.err().map_or(String::new(), |e| e.to_string()));
     }
     slept
 }
@@ -157,8 +188,8 @@ pub fn use_fast_cores() {
     }
 }
 
-fn gauge(name: &str) -> Option<f32> {
-    fs::read_to_string(format!("/sys/class/power_supply/qcom-battery/{name}")).ok()?.trim().parse().ok()
+pub fn gauge(name: &str) -> Option<f32> {
+    fs::read_to_string(format!("{}/{name}", device().power("battery")?)).ok()?.trim().parse().ok()
 }
 
 /// Bateria mesmo no fim, pela tensão: a percentagem sozinha pode enganar-se.
@@ -174,7 +205,7 @@ pub fn state(battery: Option<(u8, bool)>) -> (&'static str, Option<String>) {
     match (cable, amps) {
         (false, _) => ("A usar bateria", None),
         (true, _) if level >= 100 => ("Carregada", None),
-        (true, a) if a > 0.03 => ("A carregar", Some(left(level, a))),
+        (true, a) if a > 0.03 => ("A carregar", device().numbers("battery_mah").map(|[c]: [f32; 1]| left(level, a, c / 1000.0))),
         _ => ("Ligada, mas não sobe", None),
     }
 }
@@ -193,7 +224,7 @@ pub fn details(cable: bool) -> Vec<(&'static str, String)> {
     if let Some(t) = gauge("temp") {
         out.push(("Temperatura", format!("{} °C", num(t / 10.0, 0))));
     }
-    let plug = |n: &str| fs::read_to_string(format!("/sys/class/power_supply/pm660-charger/{n}")).ok()?.trim().parse::<f32>().ok();
+    let plug = |n: &str| fs::read_to_string(format!("{}/{n}", device().power("charger")?)).ok()?.trim().parse::<f32>().ok();
     let max = plug("current_max").map(|a| a / 1e6).filter(|&a| a > 0.0);
     out.push(("Carregador", match (cable, max) {
         (false, _) => "Desligado".into(),
@@ -204,9 +235,9 @@ pub fn details(cable: bool) -> Vec<(&'static str, String)> {
     out
 }
 
-/// Tempo até encher. O fim é mais lento, daí a folga.
-fn left(level: u8, amps: f32) -> String {
-    let minutes = (100 - level.min(100)) as f32 / 100.0 * 3.35 / amps * 60.0 * 1.15;
+/// Tempo até encher uma bateria de `hours` amperes-hora. O fim é mais lento, daí a folga.
+fn left(level: u8, amps: f32, hours: f32) -> String {
+    let minutes = (100 - level.min(100)) as f32 / 100.0 * hours / amps * 60.0 * 1.15;
     match minutes as u32 {
         m @ 0..=59 => format!("faltam {} min", m.max(1)),
         m => format!("faltam {} h {:02}", m / 60, m % 60 / 10 * 10),
@@ -295,8 +326,8 @@ impl Buzz {
 mod tests {
     #[test]
     fn tempo_que_falta_e_vibracao() {
-        assert_eq!(super::left(10, 1.0), "faltam 3 h 20");
-        assert_eq!(super::left(95, 0.5), "faltam 23 min");
+        assert_eq!(super::left(10, 1.0, 3.35), "faltam 3 h 20");
+        assert_eq!(super::left(95, 0.5, 3.35), "faltam 23 min");
         assert_eq!((std::mem::size_of::<super::Effect>(), std::mem::offset_of!(super::Effect, strong)), (48, 16));
     }
 }

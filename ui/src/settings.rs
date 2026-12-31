@@ -4,10 +4,10 @@ use crate::apps::{title, Act, View};
 use crate::draw::Weight::*;
 use crate::cat::Cat;
 use crate::pin::{Entry, Pad, KINDS};
-use crate::{hardware, lang, panel, setup, story, about, battery, face, hw, look, theme, wall, widgets, BG, FG, MUTED, SURFACE};
+use crate::{boot, hardware, home, lang, panel, setup, story, about, battery, face, hw, look, theme, wall, BG, FG, MUTED, SURFACE};
 use std::fs;
 use std::io::Write;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PATH: &str = "/data/definicoes";
 pub const ALWAYS: u8 = 1;
@@ -77,18 +77,21 @@ pub struct Settings {
     /// Modo de voo: 0 desligado; senão 1, mais 2 se o Wi-Fi estava ligado e 4
     /// se era o Bluetooth
     pub plane: u8,
-    pub widgets: Vec<u8>,
+    /// Apps, pastas e widgets do início, e o estilo dele
+    pub home: home::Grid,
+    pub launcher: u8,
+    /// Lugar em boot::STYLES
+    pub boot: u8,
     pub bright: f32,
     /// Passo do volume, de 0 a 16
     pub volume: u8,
-    pub slots: [usize; 4],
     /// Sal e resumo do PIN, nunca o próprio PIN
     pub pin: Option<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { lang: 0, zone: 0, done: false, light: false, icon: 0, clock: 0, shape: 0, accent: 0, tiles: 0, menu: 0, wall_lock: 0, wall_home: 0, face: 0, size: 1, place: 0, battery: 0, percent: true, hour: 0, bar_wifi: true, era: true, notices: true, tint: false, labels: true, vibrate: true, sounds: 0b1011, mode: 0, panel: panel::default(), qs_sliders: 0, qs_shape: 0, qs_names: true, qs_up: false, code: 0, taps: 0, shuffle: false, hide: true, keys: 0, gesture: 0, sleep: 2, lock: 0, plane: 0, widgets: vec![], bright: 0.7, volume: 8, slots: [5, 6, 10, 9], pin: None }
+        Self { lang: 0, zone: 0, done: false, light: false, icon: 0, clock: 0, shape: 0, accent: 0, tiles: 0, menu: 0, wall_lock: 0, wall_home: 0, face: 0, size: 1, place: 0, battery: 0, percent: true, hour: 0, bar_wifi: true, era: true, notices: true, tint: false, labels: true, vibrate: true, sounds: 0b11011, mode: 0, panel: panel::default(), qs_sliders: 0, qs_shape: 0, qs_names: true, qs_up: false, code: 0, taps: 0, shuffle: false, hide: true, keys: 0, gesture: 0, sleep: 2, lock: 0, plane: 0, home: home::Grid::default(), launcher: 0, boot: 0, bright: 0.7, volume: 8, pin: None }
     }
 }
 
@@ -118,11 +121,12 @@ fn upto(v: &str, end: u8, other: u8) -> u8 {
 }
 
 /// Grupos de sons do sistema, pela ordem dos bits em `sounds`.
-pub const SOUNDS: [(&str, &str); 4] = [
+pub const SOUNDS: [(&str, &str); 5] = [
     ("Bloquear e desbloquear", "Cada forma de desbloquear tem o seu som"),
     ("Carregador", "Ao ligar e ao tirar o cabo"),
     ("Teclas", "Um toque leve ao escrever"),
     ("Gatinho", "Ronrona enquanto lhe fazes festas"),
+    ("Mexer no bloqueio", "Notas leves na Água, nos Raios de luz e nas Cores"),
 ];
 
 /// Nome, explicação, frase no bloqueio e desenho.
@@ -159,6 +163,8 @@ impl Settings {
         let mut s = Self::default();
         // Quem já tinha definições não precisa da preparação
         s.done = t.contains("claro=");
+        // De antes das páginas: a doca e os widgets passam para a grelha
+        let (mut dock, mut list) = (vec![5, 6, 10, 9], vec![]);
         for (k, v) in t.lines().filter_map(|l| l.split_once('=')) {
             match k {
                 "idioma" => s.lang = upto(v, lang::NAMES.len() as u8, 0),
@@ -182,7 +188,7 @@ impl Settings {
                 "wifi_na_barra" => s.bar_wifi = v != "0",
                 "avisos" => s.notices = v != "0",
                 "barra_com_cor" => s.tint = v == "1",
-                "sons" => s.sounds = v.parse().unwrap_or(0b1011),
+                "sons" => s.sounds = v.parse().unwrap_or(0b11011),
                 "vibrar" => s.vibrate = v != "0",
                 // Antes só havia ligado e desligado
                 "silencio" => s.mode = if v == "1" { panel::MUTE } else { 0 },
@@ -204,34 +210,39 @@ impl Settings {
                 "bloquear" => s.lock = upto(v, LOCK.len() as u8, 0),
                 "voo" => s.plane = upto(v, 8, 0),
                 "nomes" => s.labels = v != "0",
-                "widgets" => {
-                    s.widgets.clear();
-                    for w in v.split(',').filter_map(|n| n.parse::<u8>().ok()) {
-                        if (w as usize) < widgets::ALL.len() && !s.widgets.contains(&w) && s.widgets.len() < widgets::MAX {
-                            s.widgets.push(w);
-                        }
-                    }
-                }
+                "widgets" => list = v.split(',').filter_map(|n| n.parse().ok()).collect(),
                 "brilho" => s.bright = v.parse().unwrap_or(0.7f32).clamp(0.0, 1.0),
-                "atalhos" => {
-                    let apps: Vec<usize> = v.split(',').filter_map(|n| n.parse().ok()).filter(|&n| n < crate::APPS.len()).collect();
-                    if let Ok(a) = apps.try_into() {
-                        s.slots = a;
-                    }
-                }
+                "atalhos" => dock = v.split(',').filter_map(|n| n.parse().ok()).collect(),
+                "estilo_inicio" => s.launcher = upto(v, home::STYLES.len() as u8, 0),
+                "arranque" => s.boot = upto(v, boot::STYLES.len() as u8, 0),
                 "pin" => s.pin = Some(v.to_string()),
                 _ => {}
             }
         }
+        // Guardado antes de haver o som de mexer, que começa ligado
+        if !t.contains("som_mexer=") {
+            s.sounds |= 0b10000;
+        }
+        s.home = match t.lines().find_map(|l| l.strip_prefix("inicio=")) {
+            Some(v) => home::Grid::parse(v),
+            None => {
+                // Lixo, ou só apps que ainda não funcionam: a doca de origem
+                if dock.len() != 4 || !dock.iter().any(|a| home::LIVE.contains(a)) {
+                    dock = vec![5, 6, 10, 9];
+                }
+                home::Grid::old(&dock, &list)
+            }
+        };
         s
     }
 
     fn text(&self) -> String {
-        let [a, b, c, d] = self.slots;
+        // "atalhos" e "widgets" são para uma versão anterior
+        let list = |l: Vec<String>| l.join(",");
         let mut t = format!(
-            "claro={}\nicones={}\nrelogio={}\nforma={}\nbateria={}\npercentagem={}\nnomes={}\nvibrar={}\nwidgets={}\nbrilho={}\natalhos={a},{b},{c},{d}\n",
+            "claro={}\nicones={}\nrelogio={}\nforma={}\nbateria={}\npercentagem={}\nnomes={}\nvibrar={}\nwidgets={}\nbrilho={}\natalhos={}\n",
             self.light as u8, self.icon, self.clock, self.shape, self.battery, self.percent as u8, self.labels as u8, self.vibrate as u8,
-            self.widgets.iter().map(u8::to_string).collect::<Vec<_>>().join(","), self.bright
+            list(self.home.widgets().iter().take(4).map(u8::to_string).collect()), self.bright, list(self.home.dock().iter().map(usize::to_string).collect())
         );
         t += &format!(
             "destaque={}\nfundo_bloqueio={}\nfundo_inicio={}\nmostrador={}\ntamanho={}\nlugar={}\nhora={}\nwifi_na_barra={}\navisos={}\nbarra_com_cor={}\nfundo_icones={}\nmenu={}\nmodo={}\nvoo={}\napagar={}\nbloquear={}\ncodigo={}\ntoques={}\nbaralhar={}\ngesto={}\nesconder={}\nteclado={}\ngeracao={}\nvolume={}\nsons={}\npainel={}\npainel_barras={}\npainel_forma={}\npainel_nomes={}\npainel_barras_em_cima={}\n",
@@ -240,6 +251,8 @@ impl Settings {
             self.code, self.taps, self.shuffle as u8, self.gesture, self.hide as u8, self.keys, self.era as u8, self.volume, self.sounds,
             panel::text(&self.panel), self.qs_sliders, self.qs_shape, self.qs_names as u8, self.qs_up as u8
         );
+        t += "som_mexer=1\n"; // só diz que "sons" já o conta
+        t += &format!("inicio={}\nestilo_inicio={}\narranque={}\n", self.home.text(), self.launcher, self.boot);
         t += &format!("idioma={}\nfuso={}\npreparado={}\n", self.lang, self.zone, self.done as u8);
         if let Some(p) = &self.pin {
             t += &format!("pin={p}\n");
@@ -297,6 +310,11 @@ enum Step {
     Check(Option<u8>),
     New,
     Repeat(String),
+    Launcher,
+    Boot,
+    /// O que a reposição apaga, e o código que a autoriza
+    Reset,
+    Prove,
 }
 
 #[derive(Default)]
@@ -314,6 +332,14 @@ pub struct App {
     target: u8,
     /// Toques seguidos no cartão do LunarOS
     knocks: u8,
+    /// Já deu o código para repor o telemóvel
+    proven: bool,
+    /// Começo da amostra da animação ao ligar
+    since: Option<Instant>,
+    /// Primeiro toque em "Apagar tudo"
+    armed: Option<Instant>,
+    /// Segundo toque: é para apagar mesmo
+    pub wipe: bool,
     cat: Option<Cat>,
     welcome: Option<story::Welcome>,
     party: Option<story::Party>,
@@ -379,13 +405,35 @@ impl App {
         self.guide.map_or(Step::Code, Step::Setup)
     }
 
+    /// Página animada, que muda a cada quadro.
+    pub fn moving(&self) -> bool {
+        self.fills() || self.step == Step::Boot
+    }
+
+    /// A página enche o fundo por si?
+    pub fn fills(&self) -> bool {
+        matches!(self.step, Step::Cat | Step::Welcome | Step::Party)
+    }
+
+    /// Põe à vista a cena `kind` da medição da fluidez.
+    pub fn demo(&mut self, kind: &str) {
+        match kind {
+            "ola" => self.welcome(),
+            "festa" => {
+                self.party = Some(story::Party::new());
+                self.go(Step::Party);
+            }
+            _ => self.guide(0),
+        }
+    }
+
     /// De quanto em quanto tempo a página se redesenha sozinha.
     pub fn refresh(&self) -> Option<Duration> {
         match self.step {
-            Step::About | Step::Hardware => Some(Duration::from_secs(1)),
+            Step::About | Step::Hardware | Step::Reset => Some(Duration::from_secs(1)),
             Step::Setup(1) => Some(Duration::from_secs(10)),
             Step::Battery => Some(Duration::from_secs(2)),
-            Step::Cat | Step::Welcome | Step::Party => Some(Duration::from_millis(33)),
+            _ if self.moving() => Some(Duration::from_millis(12)),
             _ => None,
         }
     }
@@ -478,7 +526,30 @@ impl App {
                 }
             }
             Act::Zone(i) => s.zone = i,
-            Act::Setup => self.welcome(),
+            Act::LauncherPage => self.go(Step::Launcher),
+            Act::Launcher(i) => s.launcher = i,
+            Act::BootPage => {
+                self.since = Some(Instant::now());
+                self.go(Step::Boot);
+            }
+            Act::Boot(i) => {
+                self.since = Some(Instant::now());
+                s.boot = i;
+            }
+            Act::ResetPage => {
+                (self.proven, self.armed) = (s.pin.is_none(), None);
+                self.go(Step::Reset);
+            }
+            // Com código, só quem o sabe pode apagar o telemóvel
+            Act::Reset if !self.proven => {
+                (self.pad.kind, self.pad.taps, self.pad.shuffle, self.pad.hide) = (s.code, s.taps, s.shuffle, s.hide);
+                self.go(Step::Prove);
+            }
+            Act::Reset => {
+                self.wipe = self.armed();
+                self.armed = Some(Instant::now());
+                return false;
+            }
             Act::Next => match self.step {
                 Step::Welcome => {
                     if let Some(w) = &mut self.welcome {
@@ -506,8 +577,9 @@ impl App {
             },
             Act::Back => self.go(match self.step {
                 Step::Look | Step::Battery | Step::Safe | Step::Sound | Step::Hardware | Step::Region | Step::About => Step::None,
-                Step::Cat => Step::About,
-                Step::Wall | Step::Face | Step::Colors | Step::Icons | Step::Bar | Step::Panel => Step::Look,
+                Step::Cat | Step::Reset => Step::About,
+                Step::Prove => Step::Reset,
+                Step::Wall | Step::Face | Step::Colors | Step::Icons | Step::Bar | Step::Panel | Step::Launcher | Step::Boot => Step::Look,
                 Step::Code | Step::Gesture => Step::Safe,
                 _ => self.code_page(),
             }),
@@ -525,6 +597,11 @@ impl App {
             _ => return false,
         }
         true
+    }
+
+    /// O primeiro toque só vale durante uns segundos.
+    fn armed(&self) -> bool {
+        self.armed.is_some_and(|t| t.elapsed() < Duration::from_secs(5))
     }
 
     /// Muda o código para outra forma, ou tira-o; primeiro confirma o actual.
@@ -583,6 +660,13 @@ impl App {
                 s.pin = None;
                 self.go(self.code_page());
                 true
+            }
+            Step::Prove => {
+                if s.pin.as_deref().is_some_and(|h| self.pad.check(h, &code)) {
+                    self.proven = true;
+                    self.go(Step::Reset);
+                }
+                false
             }
             Step::New => {
                 self.go(Step::Repeat(code));
@@ -709,6 +793,9 @@ impl App {
             Step::Hardware => return hardware::draw(v, self.lamp),
             Step::Sound => return Self::draw_sound(v, s),
             Step::About => return about::draw(v),
+            Step::Launcher => return look::launcher(v, s),
+            Step::Boot => return look::boot(v, s, self.since.map_or(0.0, |t| t.elapsed().as_secs_f32())),
+            Step::Reset => return about::reset(v, self.armed()),
             Step::Cat => {
                 if let Some(c) = &self.cat {
                     c.draw(v);
@@ -718,7 +805,7 @@ impl App {
             _ => {}
         }
         v.back(match self.step {
-            Step::Check(_) => "Código actual",
+            Step::Check(_) | Step::Prove => "Código actual",
             Step::New => KINDS[self.pad.kind as usize].0,
             _ => "Repete",
         });
@@ -759,10 +846,6 @@ impl App {
         setup::languages(v, 116.0, 48.0, s);
         v.c.text("Fuso horário", 24.0, 282.0, 0.0, 14.0, SemiBold, 0.0, MUTED);
         setup::zones(v, 298.0, 40.0, s);
-        card(v, 706.0, 52.0);
-        v.c.text("Repetir a preparação", 34.0, 732.0, 0.0, 15.0, SemiBold, 0.0, FG);
-        v.c.icon("M9 5l7 7-7 7", 336.0, 722.0, 20.0, MUTED);
-        v.zone([16.0, 706.0, 358.0, 54.0], Act::Setup);
     }
 
     fn draw_sound(v: &mut View, s: &Settings) {
@@ -772,7 +855,7 @@ impl App {
         for (i, (name, about)) in SOUNDS.iter().enumerate() {
             switch(v, y, name, s.sounds >> i & 1 == 1, Act::Sound(i as u8));
             v.c.text(about, 34.0, y + 72.0, 0.0, 12.5, Regular, 0.0, MUTED);
-            y += 90.0;
+            y += 86.0;
         }
         switch(v, y + 4.0, "Vibrar ao tocar", s.vibrate, Act::Vibrate);
         v.c.text("O volume e o silêncio também mandam nestes sons", 195.0, y + 84.0, 0.5, 12.5, Regular, 0.0, MUTED);
@@ -864,7 +947,7 @@ mod tests {
 
     #[test]
     fn guarda_e_le() {
-        let s = Settings { lang: 2, zone: 4, done: true, light: true, icon: 3, clock: 5, shape: 1, accent: 8, tiles: 2, menu: 1, wall_lock: 7, wall_home: 2, face: 4, size: 0, place: 2, battery: 2, percent: false, hour: 2, bar_wifi: false, era: false, notices: false, tint: true, labels: false, vibrate: false, sounds: 0b0100, mode: 2, panel: vec![(8, false), (4, true)], qs_sliders: 2, qs_shape: 1, qs_names: false, qs_up: true, code: 3, taps: 7, shuffle: true, hide: false, keys: 2, gesture: 7, sleep: 4, lock: 3, plane: 5, widgets: vec![3, 0], bright: 0.25, volume: 3, slots: [9, 8, 2, 11], pin: Some("aa:bb".into()) };
+        let s = Settings { lang: 2, zone: 4, done: true, light: true, icon: 3, clock: 5, shape: 1, accent: 8, tiles: 2, menu: 1, wall_lock: 7, wall_home: 2, face: 4, size: 0, place: 2, battery: 2, percent: false, hour: 2, bar_wifi: false, era: false, notices: false, tint: true, labels: false, vibrate: false, sounds: 0b0100, mode: 2, panel: vec![(8, false), (4, true)], qs_sliders: 2, qs_shape: 1, qs_names: false, qs_up: true, code: 3, taps: 7, shuffle: true, hide: false, keys: 2, gesture: 7, sleep: 4, lock: 3, plane: 5, home: home::Grid::old(&[9, 8, 5, 11], &[3, 0]), launcher: 1, boot: 3, bright: 0.25, volume: 3, pin: Some("aa:bb".into()) };
         assert_eq!(Settings::parse(&s.text()), s);
         assert_eq!(Settings::parse("lixo\nforma=x\natalhos=1,2\natalhos=99,1,2,3\n"), Settings::default());
     }

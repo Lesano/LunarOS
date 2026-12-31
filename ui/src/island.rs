@@ -13,8 +13,12 @@ use tiny_skia::Pixmap;
 
 /// Altura da camada; sobra espaço para a ilha passar do ponto ao abrir
 const LAYER_H: f32 = 72.0;
-/// Tamanho do recorte do Mi 8 Lite, da ilha e da ilha com texto
-const NOTCH: (f32, f32) = (104.0, 30.0);
+/// Por onde a ilha começa: um nada mais pequena do que o recorte da câmara
+fn notch() -> (f32, f32) {
+    let (w, h) = crate::hw::cutout();
+    ((w - 4.0).max(0.0), (h - 2.0).max(0.0))
+}
+/// Tamanho da ilha e da ilha com texto
 const SLIM: (f32, f32) = (204.0, 33.0);
 const TEXT: (f32, f32) = (236.0, 62.0);
 const STAY: Duration = Duration::from_millis(1100);
@@ -169,8 +173,9 @@ impl Island {
         let size = |a: f32, b: f32, t: f32| a + (b - a) * t.max(-0.1);
         // A largura vai do recorte à ilha, e daí à que leva texto
         let t = self.tall.x.clamp(0.0, 1.1);
-        let iw = size(NOTCH.0, size(SLIM.0, TEXT.0, t), self.wide.x);
-        let ih = size(size(NOTCH.1, SLIM.1, self.wide.x.clamp(0.0, 1.0)), TEXT.1, t).min(LAYER_H - 2.0);
+        let notch = notch();
+        let iw = size(notch.0, size(SLIM.0, TEXT.0, t), self.wide.x);
+        let ih = size(size(notch.1, SLIM.1, self.wide.x.clamp(0.0, 1.0)), TEXT.1, t).min(LAYER_H - 2.0);
         c.drop(195.0 - iw / 2.0, iw, ih, size(14.0, 24.0, t), size(4.0, 6.0, t), FIXED, FIXED);
 
         let show = self.text.x.clamp(0.0, 1.0);

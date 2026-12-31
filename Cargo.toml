@@ -1,5 +1,5 @@
 [workspace]
-members = ["init", "ui"]
+members = ["device", "init", "ui"]
 resolver = "2"
 
 [profile.release]

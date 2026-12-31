@@ -22,18 +22,13 @@ fn mini(v: &mut View, x: f32, y: f32, w: f32, s: &Settings, show: Show) {
             face::draw(&mut m, v.h, s, &now);
         }
         Show::Home => {
-            m.wall(s.wall_home);
-            m.text(&now.time, 24.0, 180.0, 0.0, 104.0, Light, -4.0, theme::clock());
-            m.text(&now.date, 24.0, 254.0, 0.0, 17.0, Regular, 0.0, MUTED);
-            for (i, &app) in s.slots.iter().enumerate() {
-                crate::Ui::app_tile(&mut m, app, (16.0 + 91.5 * i as f32, v.h - 136.0, 83.5));
-            }
+            crate::home::mini(&mut m, s, s.launcher, &now, v.h);
         }
         Show::Menu => {
             m.menu(v.h, 0.0);
             m.text("Todas as apps", 24.0, 78.5, 0.0, 24.0, Bold, 0.0, FG);
-            for i in 0..crate::APPS.len() {
-                crate::Ui::app_tile(&mut m, i, crate::Ui::drawer_app(i));
+            for (i, a) in crate::home::LIVE.into_iter().enumerate() {
+                crate::Ui::app_tile(&mut m, a, crate::Ui::drawer_app(i));
             }
         }
     }
@@ -75,34 +70,36 @@ pub fn swatches(v: &mut View, y: f32, name: &str, now: u8, act: fn(u8) -> Act) {
 
 pub fn main(v: &mut View, s: &Settings) {
     v.back("Personalização");
-    let w = 98.0;
+    let w = 74.0;
     let h = w / 390.0 * v.h;
-    for (x, show, name, act) in [(83.0, Show::Lock, "Bloqueio", Act::FacePage), (209.0, Show::Home, "Início", Act::WallPage)] {
-        mini(v, x, 120.0, w, s, show);
-        v.c.text(name, x + w / 2.0, 120.0 + h + 15.0, 0.5, 12.0, Regular, 0.0, MUTED);
-        v.zone([x - 10.0, 116.0, w + 20.0, h + 24.0], act);
+    for (x, show, name, act) in [(101.0, Show::Lock, "Bloqueio", Act::FacePage), (215.0, Show::Home, "Início", Act::LauncherPage)] {
+        mini(v, x, 114.0, w, s, show);
+        v.c.text(name, x + w / 2.0, 114.0 + h + 13.0, 0.5, 12.0, Regular, 0.0, MUTED);
+        v.zone([x - 10.0, 110.0, w + 20.0, h + 24.0], act);
     }
-    let mut y = 120.0 + h + 34.0;
+    let mut y = 114.0 + h + 28.0;
     let walls = if s.wall_lock == s.wall_home {
         wall::ALL[s.wall_home as usize].0.to_string()
     } else {
         format!("{} · {}", wall::ALL[s.wall_lock as usize].0, wall::ALL[s.wall_home as usize].0)
     };
     let rows = [
+        ("Ecrã inicial", crate::home::STYLES[s.launcher as usize].0.into(), Act::LauncherPage),
         ("Fundo de ecrã", walls, Act::WallPage),
         ("Relógio do bloqueio", face::STYLES[s.face as usize].into(), Act::FacePage),
         ("Cores", "Destaque, ícones, relógio".into(), Act::ColorPage),
         ("Ícones e menu", "Forma e transparência".into(), Act::IconPage),
         ("Barra de estado", format!("Bateria · {}", battery::STYLES[s.battery as usize]), Act::BarPage),
         ("Definições rápidas", "Botões, barras e forma".into(), Act::PanelPage),
+        ("Animação ao ligar", crate::boot::STYLES[s.boot as usize].0.into(), Act::BootPage),
     ];
     for (name, about, act) in rows {
-        card(v, y, 54.0);
-        v.c.text(name, 34.0, y + 27.0, 0.0, 16.0, SemiBold, 0.0, FG);
-        v.c.text(&about, 330.0, y + 27.0, 1.0, 13.0, Regular, 0.0, MUTED);
-        v.c.icon("M9 5l7 7-7 7", 336.0, y + 18.0, 18.0, MUTED);
-        v.zone([16.0, y, 358.0, 58.0], act);
-        y += 62.0;
+        card(v, y, 46.0);
+        v.c.text(name, 34.0, y + 23.0, 0.0, 16.0, SemiBold, 0.0, FG);
+        v.c.text(&about, 330.0, y + 23.0, 1.0, 13.0, Regular, 0.0, MUTED);
+        v.c.icon("M9 5l7 7-7 7", 336.0, y + 14.0, 18.0, MUTED);
+        v.zone([16.0, y - 2.0, 358.0, 51.0], act);
+        y += 51.0;
     }
     switch(v, y, "Modo claro", s.light, Act::Light);
 }
@@ -114,7 +111,10 @@ pub fn bar(v: &mut View, s: &Settings, power: Option<(u8, bool)>) {
     let y = 154.0;
     v.c.rect(16.0, 124.0, 358.0, 60.0, 22.0, BG);
     v.c.outline(16.0, 124.0, 358.0, 60.0, 22.0, 1.0, LINE);
-    v.c.rect(141.0, 124.0, 108.0, 34.0, 14.0, theme::FIXED);
+    let (w, h) = crate::hw::cutout();
+    if w > 0.0 {
+        v.c.rect(195.0 - w / 2.0, 124.0, w, h + 2.0, 14.0, theme::FIXED);
+    }
     let mut x = 34.0;
     if s.hour != crate::settings::NEVER {
         v.c.text(&crate::clock().time, x, y, 0.0, 13.0, SemiBold, 0.0, ink);
@@ -270,6 +270,56 @@ pub fn icons(v: &mut View, s: &Settings) {
     switch(v, y + 300.0, "Nomes dos ícones", s.labels, Act::Labels);
 }
 
+/// Estilo do início, com uma amostra de cada.
+pub fn launcher(v: &mut View, s: &Settings) {
+    v.back("Ecrã inicial");
+    let now = crate::clock();
+    let w = 150.0;
+    let h = w / 390.0 * v.h;
+    for (i, (name, about)) in crate::home::STYLES.into_iter().enumerate() {
+        let (x, on) = (34.0 + i as f32 * 172.0, s.launcher == i as u8);
+        let mut m = v.c.sub(w, h);
+        crate::home::mini(&mut m, s, i as u8, &now, v.h);
+        v.c.image(&m.pm, x, 124.0, w, h, 20.0);
+        v.c.outline(x - 3.0, 121.0, w + 6.0, h + 6.0, 23.0, if on { 2.5 } else { 1.0 }, if on { theme::accent() } else { LINE });
+        v.c.text(name, x + w / 2.0, 124.0 + h + 24.0, 0.5, 16.0, SemiBold, 0.0, if on { FG } else { MUTED });
+        if on {
+            v.c.text(about, 195.0, 124.0 + h + 62.0, 0.5, 14.0, Regular, 0.0, MUTED);
+        }
+        v.zone([x - 10.0, 114.0, w + 20.0, h + 50.0], Act::Launcher(i as u8));
+    }
+    let tips: &[&str] = if s.launcher == crate::home::ORBIT {
+        &["Roda com o dedo, com balanço", "Toca na lua para veres todas as apps"]
+    } else {
+        &["Segura um ícone e leva-o para onde quiseres", "Larga-o em cima de outro para fazer uma pasta", "Encosta-o ao lado para mudar de página", "Segura o fundo para pôr widgets"]
+    };
+    let y = 124.0 + h + 90.0;
+    card(v, y, tips.len() as f32 * 38.0 + 14.0);
+    for (i, t) in tips.iter().enumerate() {
+        v.c.rect(34.0, y + 23.0 + i as f32 * 38.0, 6.0, 6.0, 3.0, theme::accent());
+        v.c.text(t, 52.0, y + 26.0 + i as f32 * 38.0, 0.0, 13.5, Regular, 0.0, FG);
+    }
+}
+
+/// Animações ao ligar: a escolhida repete-se no quadro de cima.
+pub fn boot(v: &mut View, s: &Settings, t: f32) {
+    v.back("Animação ao ligar");
+    // Vê-se inteira, fica parada um pouco e recomeça
+    let tall = 358.0 * 260.0 / 390.0;
+    let mut m = v.c.sub(358.0, tall);
+    m.fill(BG | theme::FIXED);
+    crate::boot::draw(&mut m, s.boot, t % 3.0);
+    v.c.image(&m.pm, 16.0, 118.0, 358.0, tall, 26.0);
+    v.c.text(crate::boot::STYLES[s.boot as usize].1, 195.0, 118.0 + tall + 24.0, 0.5, 14.0, Regular, 0.0, MUTED);
+    for (i, (name, _)) in crate::boot::STYLES.into_iter().enumerate() {
+        let (x, y) = (16.0 + (i % 3) as f32 * 122.0, 406.0 + (i / 3) as f32 * 68.0);
+        let on = i as u8 == s.boot;
+        v.c.rect(x, y, 114.0, 60.0, 20.0, if on { FG } else { SURFACE });
+        v.c.text(name, x + 57.0, y + 30.0, 0.5, 15.0, SemiBold, 0.0, if on { BG } else { FG });
+        v.zone([x, y - 4.0, 114.0, 68.0], Act::Boot(i as u8));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,7 +347,7 @@ mod tests {
         }
         let pages: [fn(&mut View, &Settings); 4] = [main, icons, |v, s| bar(v, s, Some((36, true))), |v, _| {
             v.c.menu(v.h, 32.0);
-            (0..12).for_each(|i| crate::Ui::app_tile(v.c, i, crate::Ui::drawer_app(i)));
+            crate::home::LIVE.into_iter().enumerate().for_each(|(i, a)| crate::Ui::app_tile(v.c, a, crate::Ui::drawer_app(i)));
         }];
         for (i, page) in pages.into_iter().chain(pages).enumerate() {
             let s2 = Settings { face: 4, tiles: 1, menu: 2, wall_lock: 5, wall_home: if i > 3 { 5 } else { 6 }, accent: 8, tint: i > 3, light: i > 3, ..base.clone() };

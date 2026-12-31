@@ -2,7 +2,7 @@
 
 use crate::apps::{Act, View};
 use crate::draw::Weight::*;
-use crate::{settings, short, widgets, FG, LINE, MUTED, SURFACE};
+use crate::{hw, settings, short, widgets, FG, LINE, MUTED, SURFACE};
 use std::fs;
 
 fn read(path: &str) -> Option<String> {
@@ -48,8 +48,9 @@ pub fn draw(v: &mut View) {
 
     let unknown = || "Desconhecido".to_string();
     let cores = read("/proc/cpuinfo").map_or(0, |t| t.lines().filter(|l| l.starts_with("processor")).count());
-    let bat = |f: &str| number(&format!("/sys/class/power_supply/qcom-battery/{f}"));
-    let battery = match (bat("temp"), bat("voltage_now")) {
+    let own = lunar_device::device();
+    let pixels = own.numbers("screen").map_or_else(unknown, |[w, h]: [u32; 2]| format!("{w} × {h}"));
+    let battery = match (hw::gauge("temp"), hw::gauge("voltage_now")) {
         (Some(t), Some(u)) => format!("{:.1} °C · {:.2} V", t / 10.0, u / 1e6).replace('.', ","),
         _ => unknown(),
     };
@@ -57,8 +58,8 @@ pub fn draw(v: &mut View) {
     let groups: [&[(&str, String)]; 3] = [
         &[
             ("Aparelho", read("/proc/device-tree/model").unwrap_or_else(unknown)),
-            ("Processador", format!("Snapdragon 660 · {cores} núcleos")),
-            ("Ecrã", "6,26\" · 1080 × 2280".into()),
+            ("Processador", format!("{} · {cores} núcleos", own.get("chip").unwrap_or("Desconhecido"))),
+            ("Ecrã", own.get("inches").map_or(pixels.clone(), |i| format!("{i}\" · {pixels}"))),
             ("Bateria", battery),
         ],
         &[
@@ -74,7 +75,7 @@ pub fn draw(v: &mut View) {
             ("Licença", "GPL-3.0 ou posterior".into()),
         ],
     ];
-    const ROW: f32 = 43.0;
+    const ROW: f32 = 37.0;
     let mut y = 222.0;
     for rows in groups {
         let h = rows.len() as f32 * ROW + 6.0;
@@ -86,6 +87,39 @@ pub fn draw(v: &mut View) {
         }
         y += h + 10.0;
     }
+    v.c.rect(16.0, y, 358.0, 52.0, 22.0, SURFACE);
+    v.c.text("Repor o telemóvel", 34.0, y + 26.0, 0.0, 15.0, SemiBold, 0.0, FG);
+    v.c.icon("M9 5l7 7-7 7", 336.0, y + 16.0, 20.0, MUTED);
+    v.zone([16.0, y, 358.0, 54.0], Act::ResetPage);
+}
+
+/// O que a reposição apaga, e o botão que a faz ao segundo toque.
+pub fn reset(v: &mut View, armed: bool) {
+    v.back("Repor o telemóvel");
+    v.c.text("O telemóvel volta ao primeiro dia. Vai apagar:", 24.0, 132.0, 0.0, 14.0, Regular, 0.0, MUTED);
+    let gone = [
+        ("Notas e calendário", "Tudo o que escreveste"),
+        ("Redes e aparelhos", "Palavras-passe do Wi-Fi e Bluetooth"),
+        ("Código e personalização", "Cores, fundos, idioma e definições"),
+        ("Terminal", "Ficheiros e programas instalados"),
+    ];
+    v.c.rect(16.0, 156.0, 358.0, gone.len() as f32 * 64.0, 22.0, SURFACE);
+    for (i, (name, about)) in gone.iter().enumerate() {
+        let y = 156.0 + i as f32 * 64.0;
+        v.c.text(name, 34.0, y + 22.0, 0.0, 15.5, SemiBold, 0.0, FG);
+        v.c.text(about, 34.0, y + 43.0, 0.0, 12.5, Regular, 0.0, MUTED);
+    }
+    v.c.text("O sistema continua instalado. Não há volta atrás.", 24.0, 436.0, 0.0, 13.0, Regular, 0.0, MUTED);
+    let y = v.h - 114.0;
+    if !settings::storage() {
+        v.c.text("Sem armazenamento: nada fica guardado", 195.0, y + 28.0, 0.5, 14.0, Regular, 0.0, MUTED);
+        return;
+    }
+    const RED: u32 = 0xc0453a;
+    v.c.rect(16.0, y, 358.0, 56.0, 28.0, if armed { RED } else { SURFACE });
+    let (text, ink) = if armed { ("Toca outra vez para apagar tudo", 0xffffff | crate::theme::FIXED) } else { ("Apagar tudo", 0xe07a5f) };
+    v.c.text(text, 195.0, y + 28.0, 0.5, 16.0, SemiBold, 0.0, ink);
+    v.zone([16.0, y, 358.0, 56.0], Act::Reset);
 }
 
 #[cfg(test)]

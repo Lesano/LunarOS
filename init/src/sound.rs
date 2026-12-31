@@ -15,7 +15,6 @@ const PERIOD: usize = 960;
 /// Níveis do teste, em dB abaixo do máximo digital
 const LEVELS: [f32; 5] = [-60.0, -54.0, -48.0, -42.0, -36.0];
 const LOUDEST: f32 = -36.0;
-const ROUTE: &str = "SEC_MI2S_RX Audio Mixer MultiMedia1";
 
 fn ioctl<T>(f: &File, op: u32, arg: *mut T) -> io::Result<()> {
     let r = unsafe { libc::ioctl(f.as_raw_fd(), op as _, arg) };
@@ -34,6 +33,7 @@ fn open(name: &str) -> io::Result<File> {
 
 /// Liga o ADSP, se preciso, e espera que a placa de som apareça.
 pub fn start() -> io::Result<()> {
+    path()?;
     let p = adsp().ok_or_else(|| io::Error::other("este aparelho não tem ADSP"))?.join("state");
     if fs::read_to_string(&p)?.trim() != "running" {
         // O firmware vem da partição do modem, que o serviço do modem monta
@@ -52,8 +52,17 @@ pub fn start() -> io::Result<()> {
     Err(io::Error::other("a placa de som não apareceu"))
 }
 
-/// Liga ou desliga um caminho do som.
-fn route(name: &str, on: bool) -> io::Result<()> {
+/// Caminho até ao altifalante. Só há se o ficheiro do aparelho também disser
+/// qual é o amplificador, e for um que se sabe usar.
+fn path() -> io::Result<&'static str> {
+    let d = lunar_device::device();
+    let known = d.get("amp") == Some("tfa9894");
+    d.get("sound_route").filter(|_| known).ok_or_else(|| io::Error::other("som por preparar neste aparelho"))
+}
+
+/// Liga ou desliga o caminho do som.
+fn route(on: bool) -> io::Result<()> {
+    let name = path()?;
     // struct snd_ctl_elem_value: identificação (64 bytes), aviso, valores
     let mut v = [0u64; 153];
     let b = unsafe { std::slice::from_raw_parts_mut(v.as_mut_ptr().cast::<u8>(), 1224) };
@@ -145,6 +154,8 @@ struct Batch {
 
 impl Amp {
     fn open() -> io::Result<Self> {
+        // Noutro aparelho este endereço pode ser outra peça
+        path()?;
         Ok(Self(OpenOptions::new().read(true).write(true).open("/dev/i2c-0")?))
     }
 
@@ -179,7 +190,7 @@ impl Amp {
 pub fn formats() -> io::Result<()> {
     use std::io::Write;
     start()?;
-    route(ROUTE, true)?;
+    route(true)?;
     let player = std::thread::spawn(|| play(&vec![0i16; RATE as usize * 2 * 11]));
     std::thread::sleep(Duration::from_millis(400));
     let amp = Amp::open()?;
@@ -224,7 +235,7 @@ pub fn formats() -> io::Result<()> {
         let _ = amp.set(0x20 + i as u8, v);
     }
     let played = player.join().unwrap_or_else(|_| Err(io::Error::other("a reprodução parou")));
-    let off = route(ROUTE, false);
+    let off = route(false);
     r.and(played).and(off)
 }
 
@@ -238,7 +249,7 @@ pub fn beep(level: usize) -> io::Result<()> {
             return Err(io::Error::other("o amplificador está noutro formato: não toco"));
         }
     }
-    route(ROUTE, true)?;
+    route(true)?;
     // O estado a meio do tom diz se o amplificador chegou mesmo a ligar
     let look = std::thread::spawn(move || {
         for _ in 0..4 {
@@ -249,7 +260,7 @@ pub fn beep(level: usize) -> io::Result<()> {
     });
     let r = play(&tone(700.0, 1.0, LEVELS[level.clamp(1, 5) - 1]));
     let _ = look.join();
-    let off = route(ROUTE, false);
+    let off = route(false);
     r.and(off)
 }
 
@@ -275,6 +286,9 @@ fn notes(name: &str) -> Vec<Note> {
         "tirar-cabo" => &[(0.0, 784.0, 0.12, 0.7, 1.0), (0.10, 523.3, 0.22, 0.7, 1.0)],
         "tecla" => &[(0.0, 1500.0, 0.010, 0.45, 1.0), (0.0, 700.0, 0.014, 0.35, 1.0)],
         _ => {
+            if let Some((g, v)) = name.strip_prefix("mexer:").and_then(|n| n.split_once(':')) {
+                return stroke(g, v.parse().unwrap_or(0));
+            }
             if let Some(i) = name.strip_prefix("abrir:").and_then(|n| n.parse::<usize>().ok()) {
                 return OPEN.get(i).map_or(vec![], |l| l.to_vec());
             }
@@ -287,6 +301,24 @@ fn notes(name: &str) -> Vec<Note> {
     };
     list.to_vec()
 }
+
+/// O dedo a passar no bloqueio: `v` é o sítio, da esquerda para a direita.
+/// Leves, porque se ouvem muitos seguidos.
+fn stroke(gesture: &str, v: usize) -> Vec<Note> {
+    // Escala de cinco notas: quaisquer duas ficam bem juntas
+    let step = [1.0, 1.125, 1.25, 1.5, 1.6667][v.min(PLACES - 1)];
+    match gesture {
+        // Raios: um brilho agudo e o eco dele
+        "6" => vec![(0.0, 1046.5 * step, 0.07, 0.36, 1.0), (0.05, 2093.0 * step, 0.06, 0.09, 1.0)],
+        // Cores: nota redonda
+        "7" => vec![(0.0, 440.0 * step, 0.10, 0.28, 1.0), (0.0, 660.0 * step, 0.07, 0.10, 1.0)],
+        // Água: uma gota, com a frequência a subir
+        _ => vec![(0.0, 480.0 * step, 0.035, 0.32, 2.3)],
+    }
+}
+
+/// Sítios diferentes em que o dedo pode estar
+const PLACES: usize = 5;
 
 /// Um som por forma de desbloquear, pela ordem de GESTURES na interface.
 const OPEN: [&[Note]; 13] = [
@@ -367,7 +399,7 @@ const NAMES: [&str; 5] = ["volume", "ligar-cabo", "tirar-cabo", "tecla", "ronrom
 
 fn names() -> impl Iterator<Item = String> {
     let two = |k: &'static str| (0..OPEN.len()).map(move |i| format!("{k}:{i}"));
-    NAMES.iter().map(|n| n.to_string()).chain(two("abrir")).chain(two("fechar"))
+    NAMES.iter().map(|n| n.to_string()).chain(two("abrir")).chain(two("fechar")).chain(["6", "7", "9"].into_iter().flat_map(|g| (0..PLACES).map(move |v| format!("mexer:{g}:{v}"))))
 }
 
 /// Os sons já calculados: fazê-los na hora atrasava o que está a tocar.
@@ -474,9 +506,9 @@ pub fn run() {
             if asked.elapsed() < Duration::from_millis(500) {
                 mix.add(name, step);
             }
-            route(ROUTE, true)?;
+            route(true)?;
             let r = session(&sock, &mut mix);
-            r.and(route(ROUTE, false))
+            r.and(route(false))
         });
         let now = r.map_or_else(|e| e.to_string(), |_| "ok".into());
         if now != last {
@@ -514,6 +546,7 @@ mod tests {
             assert!(v.len() > 1000 && v.len() < RATE as usize * 3, "{name}: {}", v.len());
             assert!(v[0].abs() < 0.01 && v[v.len() - 1].abs() < 0.01, "{name} dá estalos");
             assert!(v.iter().any(|x| x.abs() > 0.2), "{name} não se ouve");
+            assert!(!name.starts_with("mexer") || v.iter().all(|x| x.abs() < 0.4), "{name} é para ser leve");
             // Quatro ao mesmo tempo, no máximo: nem assim passa
             let mut m = Mixer::default();
             (0..6).for_each(|_| m.add(name, 16));
@@ -526,8 +559,9 @@ mod tests {
             assert_eq!(blocks, v.len().div_ceil(PERIOD));
         }
         assert_eq!(request("9 fechar:11"), Some((9, "fechar:11")));
+        assert_eq!(request("9 mexer:9:4"), Some((9, "mexer:9:4")));
         assert_eq!(request("7 tecla"), Some((7, "tecla")));
-        assert!(["0 tecla", "7 abrir:13", "7 fechar:",  "17 tecla", "7 outro", "7", "x tecla", ""].iter().all(|t| request(t).is_none()));
+        assert!(["0 tecla", "7 mexer:9:5", "7 mexer:8:0", "7 abrir:13", "7 fechar:",  "17 tecla", "7 outro", "7", "x tecla", ""].iter().all(|t| request(t).is_none()));
     }
 
     #[test]

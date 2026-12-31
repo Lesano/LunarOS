@@ -453,7 +453,6 @@ Escreve {} no teclado e carrega em Enter | Type {} on the keyboard and press Ent
 Idioma e hora | Language and time
 Idioma | Language
 Fuso horário | Time zone
-Repetir a preparação | Run the setup again | Repetir a preparação
 Lisboa | Lisbon
 Açores | Azores
 Londres | London
@@ -500,3 +499,60 @@ Boas-vindas à Lua! | Welcome to the Moon!
 Está tudo pronto | Everything is ready
 As tuas apps moram aqui em baixo | Your apps live down here | Seus apps moram aqui embaixo
 Puxa a barra para cima | Pull the bar up | Puxe a barra para cima
+Repor o telemóvel | Reset phone | Redefinir o celular
+O telemóvel volta ao primeiro dia. Vai apagar: | The phone goes back to day one. This erases: | O celular volta ao primeiro dia. Vai apagar:
+Notas e calendário | Notes and calendar
+Tudo o que escreveste | Everything you wrote | Tudo o que você escreveu
+Redes e aparelhos | Networks and devices
+Palavras-passe do Wi-Fi e Bluetooth | Wi-Fi passwords and Bluetooth | Senhas do Wi-Fi e Bluetooth
+Código e personalização | Code and personalisation
+Cores, fundos, idioma e definições | Colours, wallpapers, language and settings | Cores, fundos, idioma e ajustes
+Ficheiros e programas instalados | Files and installed programs | Arquivos e programas instalados
+O sistema continua instalado. Não há volta atrás. | The system stays installed. This can't be undone. | O sistema continua instalado. Não dá para desfazer.
+Apagar tudo | Erase everything
+Toca outra vez para apagar tudo | Tap again to erase everything | Toque de novo para apagar tudo
+Ecrã inicial | Home screen | Tela inicial
+Animação ao ligar | Startup animation | Animação ao iniciar
+Páginas | Pages
+Órbita | Orbit
+Apps, pastas e widgets onde quiseres | Apps, folders and widgets anywhere | Apps, pastas e widgets onde quiser
+As apps rodam à volta da lua de hoje | Apps circle around today's moon | Os apps giram em volta da lua de hoje
+Pasta | Folder
+Ferramentas | Tools
+Trabalho | Work
+Estudo | Study
+Jogos | Games
+Favoritas | Favourites | Favoritos
+Estilo do início | Home style | Estilo do início
+Toca num widget para o pôr nesta página | Tap a widget to add it to this page | Toque num widget para pôr nesta página
+Roda com o dedo. A lua abre todas as apps | Spin with your finger. The moon opens all apps | Gire com o dedo. A lua abre todos os apps
+Toca no nome para mudar | Tap the name to change it | Toque no nome para mudar
+Procurar apps | Search apps | Buscar apps
+Nenhuma app com esse nome | No app with that name | Nenhum app com esse nome
+Abrir | Open
+Tirar do início | Remove from home
+Roda com o dedo, com balanço | Spin it with your finger | Gire com o dedo, com impulso
+Toca na lua para veres todas as apps | Tap the moon to see all apps | Toque na lua para ver todos os apps
+Segura um ícone e leva-o para onde quiseres | Hold an icon and move it anywhere | Segure um ícone e leve para onde quiser
+Larga-o em cima de outro para fazer uma pasta | Drop it on another to make a folder | Solte em cima de outro para criar uma pasta
+Encosta-o ao lado para mudar de página | Hold it at the edge to change page | Encoste no lado para mudar de página
+Segura o fundo para pôr widgets | Hold the background to add widgets | Segure o fundo para pôr widgets
+Cresce de nova até ficar cheia | Grows from new to full | Cresce de nova até ficar cheia
+Pontos | Dots
+Quatro cores dançam e juntam-se na lua | Four colours dance and become the moon | Quatro cores dançam e viram a lua
+Clarão | Glow
+Uma luz passa pelo nome | A light sweeps across the name
+Letras | Letters
+O nome abre-se, letra a letra | The name opens, letter by letter | O nome se abre, letra por letra
+Linha a linha, como um computador | Line by line, like a computer
+Brisa | Breeze
+O nome a verde, a acender devagar | The name in green, slowly lighting up | O nome em verde, acendendo devagar
+Bloco | Block
+Um quadrado laranja com a lua dentro | An orange square with the moon inside
+Linha | Line
+Uma lua pequena e a linha a encher | A small moon and a line filling up | Uma lua pequena e a linha enchendo
+As luzes do norte sobem atrás do nome | Northern lights rise behind the name | As luzes do norte sobem atrás do nome
+baixinho, como a lua | quiet as the moon
+Mexer no bloqueio | Touching the lock screen | Mexer no bloqueio
+Notas leves na Água, nos Raios de luz e nas Cores | Soft notes in Water, Light rays and Colours | Notas leves na Água, nos Raios de luz e nas Cores
+A funcionar | Working | Funcionando

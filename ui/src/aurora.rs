@@ -73,6 +73,14 @@ impl Aurora {
         a
     }
 
+    /// A luz do arranque, no instante `t`, com a linha de baixo em `y`.
+    pub fn rising(t: f32, level: f32, y: f32) -> Self {
+        let mut a = Self::new();
+        (a.at, a.level, a.lift, a.time) = ((195.0, y + 30.0 * (1.0 - level)), level, level, 2.0 + t * 1.4);
+        a.shape();
+        a
+    }
+
     pub fn touch(&mut self, p: (f32, f32)) {
         if !self.on {
             self.from = p;

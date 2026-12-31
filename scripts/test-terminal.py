@@ -39,7 +39,7 @@ try:
     expect("começa bloqueado", lock)
     swipe(195, 600, 300); expect("desbloqueia", home)
     swipe(195, H - 11, H - 200); time.sleep(1.5); shot("40-lista")
-    tap(75, 477)
+    tap(75, 269)
     typing = lambda a: a(300, LAST - 18) == FG and a(10, 60) == BG
     expect("abre com o teclado", typing, "41-terminal")
     write("echo um > a1\n")
@@ -75,7 +75,7 @@ try:
     swipe(195, H - 11, H - 300); expect("gesto volta ao início", home)
     tap(60, dock); time.sleep(1); swipe(195, H - 11, H - 300); expect("início", home)
     write_n = lunar("cat /tmp/f")
-    swipe(195, H - 11, H - 200); time.sleep(1.5); tap(75, 477); expect("a sessão continua", typing, "46-retoma")
+    swipe(195, H - 11, H - 200); time.sleep(1.5); tap(75, 269); expect("a sessão continua", typing, "46-retoma")
     write("exit\n"); expect("exit volta à lista de apps", lambda a: a(10, 2) == SHEET and a(30, 200) == SURFACE)
     log = log_file.read_bytes()
     check("sem reinícios nem erros", b"encerrado" not in log and b"panicked" not in log)

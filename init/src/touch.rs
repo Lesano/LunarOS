@@ -9,8 +9,6 @@ use std::time::Duration;
 
 const SYN: (u16, u16) = (0, 0);
 const TOUCH: (u16, u16) = (1, 0x14a);
-/// 390 * 2280 / 1080
-const HEIGHT: f32 = 823.33;
 
 fn send(f: &mut File, events: &[((u16, u16), i32)]) -> io::Result<()> {
     let mut b = Vec::new();
@@ -40,7 +38,8 @@ fn axis(f: &File, axis: u32) -> Option<f32> {
 pub fn swipe(from: (f32, f32), to: (f32, f32), hold: u64) -> io::Result<()> {
     let found = devices().find_map(|f| Some((axis(&f, 0)?, axis(&f, 1)?, f)));
     let (w, h, mut f) = found.ok_or_else(|| io::Error::other("sem ecrã tátil"))?;
-    let at = |p: (f32, f32)| [((3, 0), (p.0 / 390.0 * w) as i32), ((3, 1), (p.1 / HEIGHT * h) as i32)];
+    let height = lunar_device::device().height();
+    let at = |p: (f32, f32)| [((3, 0), (p.0 / 390.0 * w) as i32), ((3, 1), (p.1 / height * h) as i32)];
     let [x, y] = at(from);
     send(&mut f, &[x, y, (TOUCH, 1)])?;
     if from != to {

@@ -10,11 +10,6 @@ use std::os::fd::{AsRawFd, FromRawFd};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-const POWER: u32 = 64;
-const RESET: u32 = 55;
-const READY: u32 = 72;
-/// Linhas do controlador do Snapdragon 660
-const LINES: u32 = 114;
 const INPUT: u64 = 1 << 2;
 const OUTPUT: u64 = 1 << 3;
 const PULL_UP: u64 = 1 << 8;
@@ -63,11 +58,11 @@ impl Line {
     }
 }
 
-fn chip() -> io::Result<File> {
+fn chip(lines: u32) -> io::Result<File> {
     for e in fs::read_dir("/dev")?.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("gpiochip")) {
         let f = File::open(e.path())?;
         let mut info = [0u32; 17];
-        if unsafe { libc::ioctl(f.as_raw_fd(), 0x8044_b401u32 as _, info.as_mut_ptr()) } >= 0 && info[16] == LINES {
+        if unsafe { libc::ioctl(f.as_raw_fd(), 0x8044_b401u32 as _, info.as_mut_ptr()) } >= 0 && info[16] == lines {
             return Ok(f);
         }
     }
@@ -75,9 +70,9 @@ fn chip() -> io::Result<File> {
 }
 
 /// O aviso, lido a puxar para baixo e para cima. Iguais: alguém o segura.
-fn held(chip: &File) -> io::Result<(bool, bool)> {
+fn held(chip: &File, ready: u32) -> io::Result<(bool, bool)> {
     let read = |pull| {
-        let l = Line::open(chip, READY, INPUT | pull)?;
+        let l = Line::open(chip, ready, INPUT | pull)?;
         sleep(Duration::from_millis(3));
         l.get()
     };
@@ -95,8 +90,8 @@ fn say(name: &str, (down, up): (bool, bool)) {
 
 /// Conta os impulsos no aviso e mede-lhes o ritmo. Com `live`, mostra-os a
 /// cada segundo, para se ver se um dedo no leitor muda alguma coisa.
-fn count(chip: &File, secs: f32, live: bool) -> io::Result<String> {
-    let ready = Line::open(chip, READY, INPUT | PULL_DOWN)?;
+fn count(chip: &File, line: u32, secs: f32, live: bool) -> io::Result<String> {
+    let ready = Line::open(chip, line, INPUT | PULL_DOWN)?;
     let from = Instant::now();
     let (mut was, mut high, mut all) = (ready.get()?, 0, 0);
     let (mut rises, mut second, mut seen) = (vec![], 1, 0);
@@ -130,22 +125,24 @@ fn rhythm(rises: &[f64]) -> String {
 
 /// Liga o leitor, vê como responde e, durante `secs`, conta os avisos.
 pub fn probe(secs: u64) -> io::Result<()> {
-    let chip = chip()?;
-    let power = Line::open(&chip, POWER, OUTPUT)?;
-    let reset = Line::open(&chip, RESET, OUTPUT)?;
+    let pins = lunar_device::device().numbers("finger");
+    let [lines, power, reset, ready]: [u32; 4] = pins.ok_or_else(|| io::Error::other("este aparelho não diz onde está o leitor"))?;
+    let chip = chip(lines)?;
+    let power = Line::open(&chip, power, OUTPUT)?;
+    let reset = Line::open(&chip, reset, OUTPUT)?;
     power.set(false)?;
     reset.set(false)?;
     sleep(Duration::from_millis(50));
-    say("sem energia", held(&chip)?);
+    say("sem energia", held(&chip, ready)?);
     let run = || -> io::Result<()> {
         power.set(true)?;
         sleep(Duration::from_millis(10));
-        say("com energia, em reset", held(&chip)?);
+        say("com energia, em reset", held(&chip, ready)?);
         // Primeiro em reset, para saber o que é só ruído
-        println!("em reset: {}", count(&chip, 2.0, false)?);
+        println!("em reset: {}", count(&chip, ready, 2.0, false)?);
         reset.set(true)?;
-        println!("a trabalhar: {}", count(&chip, secs.clamp(1, 60) as f32, secs > 5)?);
-        say("no fim", held(&chip)?);
+        println!("a trabalhar: {}", count(&chip, ready, secs.clamp(1, 60) as f32, secs > 5)?);
+        say("no fim", held(&chip, ready)?);
         Ok(())
     };
     let r = run();

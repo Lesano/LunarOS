@@ -40,16 +40,19 @@ fn rows(lamp: bool) -> Vec<Row> {
     let test = |name, state: Option<String>, t| Row { name, state, test: Some(t) };
     let text = |s: &str| Some(s.to_string());
     let there = |path: &str, s: &str| fs::exists(path).unwrap_or(false).then(|| s.to_string());
-    let battery = "/sys/class/power_supply/qcom-battery";
-    let heat = read(&format!("{battery}/temp")).and_then(|t| t.parse::<f32>().ok());
+    let heat = crate::hw::gauge("temp");
+    // Peças com o nome que o ficheiro do aparelho lhes dá
+    let own = lunar_device::device();
+    let named = |key: &str| own.get(key).unwrap_or("A funcionar");
+    let pixels = own.numbers("screen").map_or("A funcionar".into(), |[w, h]: [u32; 2]| format!("{w} × {h}"));
     vec![
         test("Altifalante", there("/dev/snd", "Toca para ouvir"), SPEAKER),
         test("Vibração", input("haptics").and(text("Toca para sentir")), BUZZ),
         test("Lanterna", there("/sys/class/leds/white:flash-0", if lamp { "Acesa" } else { "Toca para acender" }), LAMP),
-        row("Ecrã", there("/dev/dri/card0", "1080 × 2280")),
-        row("Toque", input("-ts").and(text("Novatek NT36672A"))),
-        row("Wi-Fi", there("/sys/class/net/wlan0", "WCN3990 · 2,4 e 5 GHz")),
-        row("Bluetooth", there("/sys/class/bluetooth", "WCN3990")),
+        row("Ecrã", there("/dev/dri/card0", &pixels)),
+        row("Toque", input("-ts").and(text(named("touch")))),
+        row("Wi-Fi", there("/sys/class/net/wlan0", named("wifi"))),
+        row("Bluetooth", there("/sys/class/bluetooth", named("bluetooth"))),
         row("Bateria", heat.map(|t| format!("{:.1} °C", t / 10.0).replace('.', ","))),
     ]
 }

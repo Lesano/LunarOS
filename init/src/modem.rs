@@ -522,7 +522,8 @@ fn valid_address(t: &str) -> bool {
 pub fn run() {
     // Sem modem (QEMU) o serviço fica parado, para o init não o reiniciar
     let mut found = false;
-    for _ in 0..30 {
+    let known = lunar_device::device().get("radio") == Some("wcn3990");
+    for _ in 0..if known { 30 } else { 0 } {
         found = remoteproc().is_some() && part::list().iter().any(|p| p.0 == "modem");
         if found {
             break;

@@ -29,15 +29,18 @@ Todas tiradas do próprio telemóvel.
 ## O que já funciona
 
 - Ecrã, toque, brilho, bateria e botões
-- Início, lista de apps, multitarefa, definições rápidas que se arrumam à vontade, ecrã de bloqueio com PIN, toques ou desenho, treze formas de desbloquear, da aurora boreal ao gatinho que pede festas
+- Início com páginas, pastas e widgets onde se quiser, ou em Órbita, com as apps a rodar à volta da lua; lista de apps com pesquisa
+- Multitarefa, definições rápidas que se arrumam à vontade, ecrã de bloqueio com PIN, toques ou desenho, treze formas de desbloquear, da aurora boreal ao gatinho que pede festas
 - Avisos que crescem a partir do recorte da câmara
 - Personalização: oito fundos, cinco relógios de bloqueio (um com a fase real da lua), cor de destaque, ícones e menus translúcidos, oito estilos de bateria, barra de estado e modo claro
 - Carga da bateria até 1 A, parada fora dos 5 a 45 °C, com ecrã próprio quando se carrega desligado
 - Lanterna e vibração
-- Sons do sistema: cada forma de desbloquear tem o seu, e há carregador, teclas e volume; modos som, vibração e silêncio. O volume tem um limite baixo, porque falta a proteção do altifalante
-- Widgets no início e gesto de voltar nos lados do ecrã
+- Sons do sistema: cada forma de desbloquear tem o seu, e há carregador, teclas, volume e notas leves ao mexer no bloqueio; modos som, vibração e silêncio. O volume tem um limite baixo, porque falta a proteção do altifalante
+- Nove animações ao ligar, à escolha
+- Gesto de voltar nos lados do ecrã
 - Wi-Fi com WPA2 (testado em 2,4 e 5 GHz, com preferência pelos 5), endereço e hora automáticos; cada rede tem as suas informações, endereço à mão e "esquecer"
 - Português de Portugal, português do Brasil e inglês, com 20 fusos horários; os textos estão todos em `ui/src/textos.txt`
+- Repor o telemóvel como no primeiro dia, em Definições → Sobre
 - Preparação da primeira vez: idioma, hora, Wi-Fi, aspeto, código e gestos
 - Página Hardware: o estado de cada peça, com testes do altifalante, da vibração e da lanterna
 - Bluetooth: teclados, ratos e comandos (só o teclado foi testado com um aparelho verdadeiro), com esquemas português, brasileiro e americano
@@ -51,7 +54,8 @@ Todas tiradas do próprio telemóvel.
 
 - Música, microfone, auscultadores USB-C, câmara, leitor de impressões digitais, som por Bluetooth, chamadas, mensagens e dados móveis
 - Carga rápida
-- O código protege só o ecrã: quem ligar um cabo USB tem acesso total ao sistema. Os dados e as palavras-passe do Wi-Fi não estão cifrados
+- Desligar mesmo o painel: com o ecrã apagado só se apaga a luz, e a bateria gasta-se depressa
+- Com código, o acesso por USB só abre depois de desbloquear, mas não chega como proteção: o bootloader está aberto. Os dados e as palavras-passe do Wi-Fi não estão cifrados
 
 ## Como está organizado
 
@@ -59,7 +63,9 @@ Todas tiradas do próprio telemóvel.
 |---|---|
 | `init/` | Primeiro processo: arranque, serviços, modem, Wi-Fi, Bluetooth, armazenamento e comandos `lunar` |
 | `ui/` | Interface e apps, desenhadas directamente no ecrã (DRM) |
-| `kernel/` | Opções e alterações ao kernel |
+| `devices/` | O que é de cada aparelho: ecrã, energia, som, kernel e gravação ([como juntar um](devices/README.md)) |
+| `device/` | Leitura desses ficheiros pelo sistema |
+| `kernel/` | Opções do kernel comuns a todos |
 | `scripts/` | Compilar, arrancar e testar |
 
 ## Compilar
@@ -91,7 +97,7 @@ Para o LunarOS arrancar sozinho ao ligar, `scripts/gravar-boot.sh` grava-o na pa
 
 ## Créditos
 
-- Kernel: [sdm660-mainline](https://github.com/sdm660-mainline/linux). As alterações em `kernel/patches` seguem a licença do kernel, GPL-2.0
+- Kernel: [sdm660-mainline](https://github.com/sdm660-mainline/linux). As alterações em `devices/*/patches` seguem a licença do kernel, GPL-2.0
 - [BusyBox](https://busybox.net) e [Alpine Linux](https://alpinelinux.org), descarregados ao compilar
 - Letras [Inter](https://rsms.me/inter/) e [JetBrains Mono](https://www.jetbrains.com/lp/mono/), com licença OFL (em `ui/fonts`)
 - Firmware do modem, do Wi-Fi e do Bluetooth: lido do próprio telemóvel, não está incluído aqui
@@ -100,4 +106,4 @@ Para o LunarOS arrancar sozinho ao ligar, `scripts/gravar-boot.sh` grava-o na pa
 
 O código do LunarOS é livre, com a licença [GPL-3.0 ou posterior](LICENSE): podes usá-lo, estudá-lo e alterá-lo, e quem distribuir uma versão alterada tem de partilhar também o código dela.
 
-As excepções são as alterações ao kernel, em `kernel/patches` (GPL-2.0, como o Linux), e as letras, em `ui/fonts` (OFL).
+As excepções são as alterações ao kernel, em `devices/*/patches` (GPL-2.0, como o Linux), e as letras, em `ui/fonts` (OFL).

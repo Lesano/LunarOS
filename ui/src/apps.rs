@@ -59,7 +59,12 @@ pub enum Act {
     RegionPage,
     Lang(u8),
     Zone(u8),
-    Setup,
+    LauncherPage,
+    Launcher(u8),
+    BootPage,
+    Boot(u8),
+    ResetPage,
+    Reset,
     Next,
     /// Experimentar uma peça: lugar em hardware
     Try(u8),

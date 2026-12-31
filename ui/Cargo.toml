@@ -5,6 +5,7 @@ edition = "2021"
 license = "GPL-3.0-or-later"
 
 [dependencies]
+lunar-device = { path = "../device" }
 libc = "0.2"
 drm = "0.14"
 tiny-skia = "0.11"

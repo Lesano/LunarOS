@@ -11,7 +11,11 @@ try:
     power()
     end = time.time() + 25
     on = False
+    again = time.time() + 6
     while not on and time.time() < end:
+        # Ao fim de 12 s o ecrã apaga-se, e então o primeiro toque só o acende
+        if again and time.time() > again and charging(shot()):
+            power(); again = 0
         on = lock(shot("c2-ligado"))
     check("o botão liga o sistema", on)
 except Exception as e:

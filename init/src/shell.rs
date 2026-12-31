@@ -228,7 +228,12 @@ fn execute(cmd: &str, args: &[&str]) -> io::Result<()> {
         "formats" => crate::sound::formats(),
         "finger" => crate::finger::probe(args.first().and_then(|a| a.parse().ok()).unwrap_or(3)),
         "beep" => crate::sound::beep(args.first().and_then(|a| a.parse().ok()).unwrap_or(1)),
-        "naps" => fs::read_to_string("/run/sono.log").map(|t| print!("{t}")),
+        "naps" => {
+            // O de antes, se já houve mudança de ficheiro, e o atual
+            let old = fs::read_to_string("/data/sono.log.1").unwrap_or_default();
+            let now = fs::read_to_string("/data/sono.log").or_else(|_| fs::read_to_string("/run/sono.log"));
+            now.map(|t| print!("{old}{t}"))
+        }
         "bluetooth" => fs::read_to_string(crate::bt::LOG).map(|t| print!("{t}")),
         "scan" => crate::wifi::scan().map(|v| {
             for n in v {

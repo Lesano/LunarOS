@@ -139,6 +139,9 @@ const ONLY_CHARGE: &str = "/run/so-carga";
 /// botão, 0 um reinício. Só conta se tiver sido o cabo e mais nada.
 fn woken_by_cable() -> bool {
     use std::os::unix::fs::FileExt;
+    if lunar_device::device().get("pmic") != Some("pm660") {
+        return false;
+    }
     let mut line = [0; 9];
     let ok = fs::File::open("/sys/kernel/debug/regmap/0-00/registers")
         .and_then(|f| f.read_exact_at(&mut line, 0x8c0 * 9));

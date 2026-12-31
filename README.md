@@ -2,9 +2,25 @@
 
 Um sistema próprio para o **Xiaomi Mi 8 Lite** (`platina`, Snapdragon 660): kernel Linux, com arranque, interface, Wi-Fi e apps escritos de raiz em Rust.
 
-![Início, página Sobre, estilos de bateria, um segredo e htop no Terminal](docs/capturas.png)
+![Quatro formas de desbloquear: aurora boreal, raios de luz, fecho e gatinho](docs/desbloquear.png)
 
 > **Experimental.** Podes experimentá-lo só na memória, com `fastboot boot`, sem gravar nada. Precisa de bootloader desbloqueado e só serve para este modelo. Usa por tua conta e risco.
+
+## Capturas
+
+Todas tiradas do próprio telemóvel.
+
+**O mesmo sistema, com três visuais**
+![Visuais Serra, Lua em modo claro e Eclipse, no bloqueio e no início](docs/visuais.png)
+
+**Personalização**
+![Páginas de fundos, relógio, cores, ícones e barra de estado](docs/personalizar.png)
+
+**Início, apps, multitarefa e Terminal**
+![Início, lista de apps, multitarefa e htop no Terminal](docs/sistema.png)
+
+**Definições rápidas, formas de desbloquear e menu de desligar**
+![Definições rápidas, a página que as arruma, as treze formas de desbloquear e o menu de desligar](docs/painel.png)
 
 ## O que já funciona
 
@@ -26,7 +42,7 @@ Um sistema próprio para o **Xiaomi Mi 8 Lite** (`platina`, Snapdragon 660): ker
 
 ## O que ainda não funciona
 
-- Música, microfone, auscultadores, câmara, som por Bluetooth, chamadas, mensagens e dados móveis
+- Música, microfone, auscultadores, câmara, leitor de impressões digitais, som por Bluetooth, chamadas, mensagens e dados móveis
 - Carga rápida
 - O código protege só o ecrã: quem ligar um cabo USB tem acesso total ao sistema. Os dados e as palavras-passe do Wi-Fi não estão cifrados
 

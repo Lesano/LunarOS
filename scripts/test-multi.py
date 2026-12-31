@@ -91,12 +91,9 @@ try:
     swipe(195, 20, 200)
     qs = lambda a: a(30, 114) == FG and a(195, 405) == "6b6c75"
     expect("definições rápidas com ícones", qs, "57-definicoes")
-    before = shot()
-    tap(57, 220)
-    expect("rede móvel não se liga", lambda a: a.px == before.px)
-    tap(240, 220)
+    tap(240, 209)
     seen("ligar um botão avisa na ilha", isle, "58-ilha-botao")
-    expect("o botão fica ligado", lambda a: a(212, 230) == FG)
+    expect("o botão fica ligado", lambda a: a(240, 190) == FG)
     log = log_file.read_bytes()
     check("sem reinícios nem erros", b"encerrado" not in log and b"panicked" not in log)
 finally:

@@ -263,39 +263,222 @@ fn volume(step: i32) -> f32 {
     LOUDEST - 2.0 * (STEPS - step.clamp(1, STEPS)) as f32
 }
 
-/// Toque curto, com silêncio antes para o amplificador ter tempo de arrancar.
-fn tick(step: i32) -> io::Result<()> {
-    start()?;
-    let mut sound = vec![0i16; RATE as usize / 10 * 2];
-    sound.extend(tone(880.0, 0.17, volume(step)));
-    sound.resize(sound.len() + RATE as usize / 20 * 2, 0);
-    route(ROUTE, true)?;
-    let r = play(&sound);
-    r.and(route(ROUTE, false))
+/// Uma nota: quando entra, frequência, quanto demora a desaparecer, força, e
+/// por quanto se multiplica a frequência enquanto soa (1 = não escorrega).
+type Note = (f32, f32, f32, f32, f32);
+
+/// Os sons do sistema, todos feitos de notas de percussão suave.
+fn notes(name: &str) -> Vec<Note> {
+    let list: &[Note] = match name {
+        "volume" => &[(0.0, 880.0, 0.09, 1.0, 1.0)],
+        "ligar-cabo" => &[(0.0, 523.3, 0.14, 0.7, 1.0), (0.10, 784.0, 0.16, 0.7, 1.0), (0.20, 1046.5, 0.32, 0.8, 1.0)],
+        "tirar-cabo" => &[(0.0, 784.0, 0.12, 0.7, 1.0), (0.10, 523.3, 0.22, 0.7, 1.0)],
+        "tecla" => &[(0.0, 1500.0, 0.010, 0.45, 1.0), (0.0, 700.0, 0.014, 0.35, 1.0)],
+        _ => {
+            if let Some(i) = name.strip_prefix("abrir:").and_then(|n| n.parse::<usize>().ok()) {
+                return OPEN.get(i).map_or(vec![], |l| l.to_vec());
+            }
+            // Bloquear é o mesmo som ao contrário: a última nota vem primeiro
+            // e o que subia desce
+            let Some(l) = name.strip_prefix("fechar:").and_then(|n| n.parse::<usize>().ok()).and_then(|i| OPEN.get(i)) else { return vec![] };
+            let end = l.iter().map(|n| n.0).fold(0.0, f32::max);
+            return l.iter().map(|&(at, hz, fade, k, slide)| (end - at, hz * slide.max(1.0) * if l.len() == 1 { 0.75 } else { 1.0 }, fade * 0.8, k * 0.85, 1.0 / slide)).collect();
+        }
+    };
+    list.to_vec()
 }
 
-/// Serviço do som: recebe da interface o passo do volume e dá um toque.
+/// Um som por forma de desbloquear, pela ordem de GESTURES na interface.
+const OPEN: [&[Note]; 13] = [
+    // Subir: três notas a subir
+    &[(0.0, 440.0, 0.08, 0.6, 1.0), (0.06, 659.3, 0.10, 0.7, 1.0), (0.12, 880.0, 0.20, 0.8, 1.0)],
+    // Para o lado: duas, como uma porta de correr
+    &[(0.0, 587.3, 0.07, 0.7, 1.12), (0.09, 880.0, 0.14, 0.8, 1.0)],
+    // Pressionar: uma nota cheia que assenta
+    &[(0.0, 392.0, 0.18, 0.6, 1.5), (0.0, 784.0, 0.22, 0.4, 1.0)],
+    // Círculo: roda de quatro notas que volta ao princípio
+    &[(0.0, 523.3, 0.07, 0.6, 1.0), (0.05, 659.3, 0.07, 0.6, 1.0), (0.10, 784.0, 0.07, 0.6, 1.0), (0.15, 1046.5, 0.22, 0.7, 1.0)],
+    // Dois toques: toc, toc
+    &[(0.0, 700.0, 0.03, 0.9, 1.0), (0.11, 1050.0, 0.05, 0.9, 1.0)],
+    // Aproximar: uma nota que cresce para nós
+    &[(0.0, 330.0, 0.20, 0.8, 2.0), (0.16, 988.0, 0.14, 0.4, 1.0)],
+    // Raios de luz: brilhos agudos
+    &[(0.0, 1046.5, 0.12, 0.4, 1.0), (0.05, 1318.5, 0.12, 0.4, 1.0), (0.10, 1568.0, 0.14, 0.4, 1.0), (0.15, 2093.0, 0.28, 0.4, 1.0)],
+    // Cores: um acorde que se abre
+    &[(0.0, 440.0, 0.26, 0.35, 1.0), (0.03, 554.4, 0.26, 0.35, 1.0), (0.06, 659.3, 0.26, 0.35, 1.0), (0.09, 830.6, 0.30, 0.35, 1.0)],
+    // Lua: sino calmo
+    &[(0.0, 587.3, 0.38, 0.6, 1.0), (0.14, 880.0, 0.42, 0.4, 1.0)],
+    // Água: gotas
+    &[(0.0, 520.0, 0.05, 0.7, 2.2), (0.10, 700.0, 0.045, 0.7, 2.2), (0.19, 950.0, 0.06, 0.7, 2.0)],
+    // Fecho: dentes a abrir, cada vez mais agudos
+    &[
+        (0.0, 500.0, 0.012, 0.6, 1.0), (0.035, 580.0, 0.012, 0.6, 1.0), (0.066, 670.0, 0.012, 0.6, 1.0), (0.094, 780.0, 0.012, 0.6, 1.0),
+        (0.119, 900.0, 0.012, 0.6, 1.0), (0.142, 1040.0, 0.012, 0.6, 1.0), (0.163, 1200.0, 0.05, 0.8, 1.0),
+    ],
+    // Gatinho: "mi-au", a nota sobe e depois cai
+    &[(0.0, 620.0, 0.07, 0.6, 1.6), (0.09, 1000.0, 0.13, 0.8, 0.6)],
+    // Aurora: quintas que sobem devagar, como luz a acender
+    &[(0.0, 392.0, 0.28, 0.45, 1.5), (0.10, 588.0, 0.30, 0.4, 1.5), (0.24, 1176.0, 0.34, 0.3, 1.0)],
+];
+
+/// O som inteiro, de -1 a 1.
+fn wave(name: &str) -> Vec<f32> {
+    let at = |i: usize| i as f32 / RATE as f32;
+    if name == "ronrom" {
+        // Sopro grave a pulsar 25 vezes por segundo; o altifalante não desce
+        // aos graves, por isso o corpo do som está nos 220 a 440 Hz
+        return (0..RATE as usize * 45 / 100)
+            .map(|i| {
+                let t = at(i);
+                let pulse = (0.5 - 0.5 * (std::f32::consts::TAU * 25.0 * t).cos()).powi(2);
+                let body = [(220.0, 0.5), (311.0, 0.3), (441.0, 0.2)].iter().map(|(f, k)| k * (std::f32::consts::TAU * f * t).sin()).sum::<f32>();
+                body * pulse * (t / 0.08).min((0.45 - t) / 0.15).clamp(0.0, 1.0) * 0.8
+            })
+            .collect();
+    }
+    let list = notes(name);
+    let secs = list.iter().map(|n| n.0 + n.2 * 5.0).fold(0.0, f32::max);
+    let mut v: Vec<f32> = (0..(secs * RATE as f32) as usize)
+        .map(|i| {
+            list.iter()
+                .map(|&(from, hz, fade, k, slide)| {
+                    let t = at(i) - from;
+                    if t < 0.0 {
+                        return 0.0;
+                    }
+                    // A frequência escorrega até ao fim; aqui, a fase já somada
+                    let x = std::f32::consts::TAU * hz * (t + (slide - 1.0) * (t - fade * (1.0 - (-t / fade).exp())));
+                    // Um segundo harmónico que morre depressa dá o toque de madeira
+                    let body = x.sin() + 0.25 * (3.0 * x).sin() * (-t / (fade * 0.25)).exp();
+                    body * k * 0.8 * (t / 0.003).min(1.0) * (-t / fade).exp()
+                })
+                .sum::<f32>()
+        })
+        .collect();
+    // Acaba sempre no zero, para não dar estalos
+    let n = v.len();
+    for (i, x) in v.iter_mut().rev().take(n.min(240)).enumerate() {
+        *x *= i as f32 / 240.0;
+    }
+    v
+}
+
+const NAMES: [&str; 5] = ["volume", "ligar-cabo", "tirar-cabo", "tecla", "ronrom"];
+
+fn names() -> impl Iterator<Item = String> {
+    let two = |k: &'static str| (0..OPEN.len()).map(move |i| format!("{k}:{i}"));
+    NAMES.iter().map(|n| n.to_string()).chain(two("abrir")).chain(two("fechar"))
+}
+
+/// Os sons já calculados: fazê-los na hora atrasava o que está a tocar.
+fn ready(name: &str) -> Option<&'static [f32]> {
+    use std::sync::OnceLock;
+    static ALL: OnceLock<Vec<(String, OnceLock<Vec<f32>>)>> = OnceLock::new();
+    let all = ALL.get_or_init(|| names().map(|n| (n, OnceLock::new())).collect());
+    all.iter().find(|(n, _)| n == name).map(|(n, w)| &w.get_or_init(|| wave(n))[..])
+}
+
+/// O que está a tocar. Mistura tudo e nunca passa do limite do altifalante.
+#[derive(Default)]
+struct Mixer {
+    voices: Vec<(&'static [f32], usize, f32)>,
+}
+
+impl Mixer {
+    fn add(&mut self, name: &str, step: i32) {
+        let Some(sound) = ready(name) else { return };
+        let gain = 10f32.powf(volume(step) / 20.0);
+        if self.voices.len() >= 4 {
+            self.voices.remove(0);
+        }
+        self.voices.push((sound, 0, gain));
+    }
+
+    fn block(&mut self) -> Vec<i16> {
+        let top = 10f32.powf(LOUDEST / 20.0);
+        let mut out = Vec::with_capacity(PERIOD * 2);
+        for i in 0..PERIOD {
+            let sum: f32 = self.voices.iter().map(|(v, at, g)| v.get(at + i).unwrap_or(&0.0) * g).sum();
+            let v = (sum.clamp(-top, top) * 32767.0) as i16;
+            out.extend([v, v]);
+        }
+        self.voices.iter_mut().for_each(|v| v.1 += PERIOD);
+        self.voices.retain(|v| v.1 < v.0.len());
+        out
+    }
+}
+
+/// Um pedido da interface: "passo nome".
+fn request(text: &str) -> Option<(i32, &str)> {
+    let (step, name) = text.trim().split_once(' ')?;
+    let step = step.parse().ok().filter(|s| (1..=STEPS).contains(s))?;
+    names().any(|n| n == name).then_some((step, name))
+}
+
+/// Toca o que está no misturador e o que for chegando, até haver um segundo
+/// e meio de silêncio. A saída fica aberta entretanto: abri-la demora, e as
+/// teclas têm de responder logo.
+fn session(sock: &std::os::unix::net::UnixDatagram, mix: &mut Mixer) -> io::Result<()> {
+    let f = open("pcmC0D0p")?;
+    ioctl(&f, 0xc260_4111, format().as_mut_ptr())?;
+    ioctl::<u8>(&f, 0x4140, std::ptr::null_mut())?;
+    let write = |b: &[i16]| {
+        let send = || ioctl(&f, 0x4018_4150, &mut Transfer { result: 0, data: b.as_ptr(), frames: PERIOD });
+        match send() {
+            // Atrasou-se: recomeça
+            Err(e) if e.raw_os_error() == Some(libc::EPIPE) => {
+                ioctl::<u8>(&f, 0x4140, std::ptr::null_mut())?;
+                send()
+            }
+            r => r,
+        }
+    };
+    // Silêncio primeiro, enquanto o amplificador arranca
+    let hush = [0i16; PERIOD * 2];
+    for _ in 0..3 {
+        write(&hush)?;
+    }
+    let (mut buf, mut idle) = ([0; 64], 0);
+    while idle < 75 {
+        while let Ok(n) = sock.recv(&mut buf) {
+            if let Some((step, name)) = std::str::from_utf8(&buf[..n]).ok().and_then(request) {
+                mix.add(name, step);
+            }
+        }
+        idle = if mix.voices.is_empty() { idle + 1 } else { 0 };
+        write(&mix.block())?;
+    }
+    ioctl::<u8>(&f, 0x4144, std::ptr::null_mut())
+}
+
+/// Serviço do som.
 pub fn run() {
     let _ = fs::remove_file(SOCKET);
     let sock = match std::os::unix::net::UnixDatagram::bind(SOCKET) {
         Ok(s) => s,
         Err(e) => return eprintln!("[som] {e}"),
     };
-    let mut buf = [0; 16];
+    // Prepara-os à parte, para o serviço responder logo
+    std::thread::spawn(|| names().for_each(|n| _ = ready(&n)));
+    let mut buf = [0; 64];
     let mut last = String::new();
     loop {
-        let Ok(mut n) = sock.recv(&mut buf) else { return };
-        // Só interessa o último: com o botão premido chegam muitos seguidos
-        let _ = sock.set_nonblocking(true);
-        while let Ok(m) = sock.recv(&mut buf) {
-            n = m;
-        }
         let _ = sock.set_nonblocking(false);
-        let step = std::str::from_utf8(&buf[..n]).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
-        if step <= 0 {
-            continue;
-        }
-        let now = tick(step).map_or_else(|e| e.to_string(), |_| "ok".into());
+        let Ok(n) = sock.recv(&mut buf) else { return };
+        let Some((step, name)) = std::str::from_utf8(&buf[..n]).ok().and_then(request) else { continue };
+        let asked = Instant::now();
+        let _ = sock.set_nonblocking(true);
+        let r = start().and_then(|_| {
+            // Da primeira vez o ADSP demora a ligar: um som atrasado confunde
+            let mut mix = Mixer::default();
+            if asked.elapsed() < Duration::from_millis(500) {
+                mix.add(name, step);
+            }
+            route(ROUTE, true)?;
+            let r = session(&sock, &mut mix);
+            r.and(route(ROUTE, false))
+        });
+        let now = r.map_or_else(|e| e.to_string(), |_| "ok".into());
         if now != last {
             let _ = fs::write(LOG, format!("{now}\n"));
             last = now;
@@ -320,6 +503,31 @@ mod tests {
         assert!(top(tone(700.0, 0.5, 0.0)) <= 520);
         let quiet = tone(700.0, 0.5, LEVELS[0]);
         assert!(top(quiet.clone()) < 70 && quiet[0] == 0 && quiet.len() == 48_000);
+    }
+
+    #[test]
+    fn sons_dentro_do_limite() {
+        let top = (32767.0 * 10f32.powf(LOUDEST / 20.0)) as i16;
+        for name in names() {
+            let name = &name[..];
+            let v = wave(name);
+            assert!(v.len() > 1000 && v.len() < RATE as usize * 3, "{name}: {}", v.len());
+            assert!(v[0].abs() < 0.01 && v[v.len() - 1].abs() < 0.01, "{name} dá estalos");
+            assert!(v.iter().any(|x| x.abs() > 0.2), "{name} não se ouve");
+            // Quatro ao mesmo tempo, no máximo: nem assim passa
+            let mut m = Mixer::default();
+            (0..6).for_each(|_| m.add(name, 16));
+            assert_eq!(m.voices.len(), 4);
+            let mut blocks = 0;
+            while !m.voices.is_empty() {
+                assert!(m.block().iter().all(|x| x.abs() <= top), "{name}");
+                blocks += 1;
+            }
+            assert_eq!(blocks, v.len().div_ceil(PERIOD));
+        }
+        assert_eq!(request("9 fechar:11"), Some((9, "fechar:11")));
+        assert_eq!(request("7 tecla"), Some((7, "tecla")));
+        assert!(["0 tecla", "7 abrir:13", "7 fechar:",  "17 tecla", "7 outro", "7", "x tecla", ""].iter().all(|t| request(t).is_none()));
     }
 
     #[test]

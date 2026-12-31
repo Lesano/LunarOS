@@ -5,6 +5,7 @@
 
 mod about;
 mod apps;
+mod aurora;
 mod battery;
 mod cat;
 mod charge;
@@ -15,9 +16,11 @@ mod face;
 mod hw;
 mod input;
 mod island;
+use panel::{BLUETOOTH, PLANE, TOGGLES, TORCH};
 use island::Kind;
 mod keyboard;
 mod look;
+mod panel;
 mod pin;
 mod pool;
 mod recents;
@@ -56,12 +59,11 @@ const CLOSE: f32 = 0.4;
 /// Quadros pretos antes de apagar a luz, para o painel mostrar o fim
 const BLACK: u8 = 4;
 const WAKE: f32 = 0.28;
-const QS_H: f32 = 424.0;
 /// Botão de energia da central
 const POWER_AT: (f32, f32, f32, f32) = (332.0, 48.0, 42.0, 42.0);
 const GEAR_AT: (f32, f32, f32, f32) = (282.0, 48.0, 42.0, 42.0);
+const EDIT_AT: (f32, f32, f32, f32) = (232.0, 48.0, 42.0, 42.0);
 /// Barras de brilho e volume: topo de cada uma e altura
-const SLIDERS: [f32; 2] = [266.0, 328.0];
 const SLIDER_H: f32 = 52.0;
 /// Caixa para trocar um ícone: 4 filas de 3
 const CHOICES_H: f32 = 222.0;
@@ -92,19 +94,9 @@ const APPS: [(&str, &str); 12] = [
     ("Definições", "M4 7h9M17 7h3M4 17h3M11 17h9M15 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM9 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"),
     ("Calculadora", "M6 3h12v18H6zM9 7h6M9 12h.1M12 12h.1M15 12h.1M9 16h.1M12 16h.1M15 16h.1"),
 ];
+const EDIT_ICON: &str = "M4 20l1-4L16 5l3 3L8 19zM13.500 7.500l3 3";
 const WIFI_ICON: &str = "M2 9a15 15 0 0 1 20 0M6 13.5a9 9 0 0 1 12 0M10 18a3 3 0 0 1 4 0";
 const PLANE_ICON: &str = "M10.5 9V4.5a1.5 1.5 0 0 1 3 0V9l8 5v2l-8-2.5V18l2.5 2v1.5L12 20.5 8 21.5V20l2.5-2v-4.5L2.5 16v-2z";
-const TOGGLES: [(&str, &str); 6] = [
-    ("Wi-Fi", WIFI_ICON),
-    ("Dados móveis", "M8 20V5M4.5 8.5L8 5l3.5 3.5M16 4v15M12.5 15.5L16 19l3.5-3.5"),
-    ("Bluetooth", "M6.5 7.5l11 9-5.5 4.5V3l5.5 4.5-11 9"),
-    ("Lanterna", "M8 3h8v4l-2 4v10h-4V11L8 7zM8 7h8"),
-    ("Não incomodar", "M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"),
-    ("Modo de voo", PLANE_ICON),
-];
-/// O modem ainda não faz chamadas nem dados: o botão fica apagado
-const MOBILE: usize = 1;
-const TORCH: usize = 3;
 /// O cursor desaparece ao fim deste tempo parado
 const CURSOR_STAY: Duration = Duration::from_secs(4);
 /// Lugares em settings::GESTURES
@@ -119,6 +111,7 @@ const MOON: u8 = 8;
 const WATER: u8 = 9;
 const ZIP: u8 = 10;
 const CAT: u8 = 11;
+const AURORA: u8 = 12;
 /// Largura a mais que o fecho corre, em unidades, para acabar de abrir
 const ZIP_MORE: f32 = 470.0;
 /// Segundos a pressionar para desbloquear
@@ -129,11 +122,8 @@ const NAP: Duration = Duration::from_secs(20);
 const NAP_CHECK: u64 = 1800;
 /// O ecrã escurece este tempo antes de se apagar sozinho
 const DIM: Duration = Duration::from_secs(4);
-const BLUETOOTH: usize = 2;
 /// Com um aparelho ligado, o símbolo ganha um ponto de cada lado
 const BT_LINKED: &str = "M7 7.500l10 9L12 21V3l5 4.500-10 9M3.500 12v.1M20.500 12v.1";
-const QUIET: usize = 4;
-const PLANE: usize = 5;
 
 const NOTES: usize = 5;
 const CALENDAR: usize = 6;
@@ -147,7 +137,7 @@ const BT: usize = WIFI + 1;
 const WIFI_CHECK: Duration = Duration::from_millis(500);
 
 /// Botões que deixam um aviso na barra de status quando ligados
-const NOTICES: [usize; 3] = [4, 2, 3];
+const NOTICES: [usize; 3] = [panel::SOUND, BLUETOOTH, TORCH];
 /// Volume: 16 passos, como é costume
 const VOLUME_STEPS: i32 = 16;
 /// Dentro das apps a barra de gestos esconde-se, para não marcar o ecrã
@@ -175,6 +165,11 @@ fn ease(x: f32) -> f32 {
     bez(0.8, 1.0, lo)
 }
 
+/// Segundos que o menu de desligar demora a surgir, e a trocar um botão pela
+/// confirmação
+const MENU: f32 = 0.45;
+const SWAP: f32 = 0.22;
+
 /// Painel deslizante: pos 0 é fechado, 1 é aberto.
 #[derive(Default)]
 struct Panel {
@@ -182,6 +177,8 @@ struct Panel {
     open: bool,
     /// É o bloqueio, que sai por cima e mais devagar
     up: bool,
+    /// É o menu de desligar, que aparece com calma
+    calm: bool,
     anim: Option<(f32, Instant)>,
 }
 
@@ -197,13 +194,14 @@ impl Panel {
     /// Avança a animação; devolve se algo mudou.
     fn tick(&mut self) -> bool {
         let Some((from, start)) = self.anim else { return false };
-        let t = start.elapsed().as_secs_f32() / if self.up { UNLOCK } else { ANIM };
+        let t = start.elapsed().as_secs_f32() / if self.up { UNLOCK } else if self.calm { MENU } else { ANIM };
         let to = if self.open { 1.0 } else { 0.0 };
         if t >= 1.0 {
             self.pos = to;
             self.anim = None;
         } else {
-            self.pos = from + (to - from) * ease(t);
+            // O menu tem a sua própria suavidade, botão a botão
+            self.pos = from + (to - from) * if self.calm { t } else { ease(t) };
         }
         true
     }
@@ -281,6 +279,7 @@ enum Hit {
     /// 0 brilho, 1 volume
     Slider(usize),
     Gear,
+    EditQs,
     Scrim,
     /// Ecrã de bloqueio: deslizar para cima desbloqueia
     Lock,
@@ -524,6 +523,38 @@ fn cell(i: usize, cols: usize, m: f32, y: f32, h: f32, gap: f32) -> (f32, f32, f
     (m + (i % cols) as f32 * (w + gap), y + (i / cols) as f32 * (h + gap), w)
 }
 
+/// Folha das definições rápidas: o fundo à parte, e de cada peça o que ela
+/// mostrava da última vez que foi desenhada.
+struct QsSheet {
+    key: String,
+    base: Pixmap,
+    layer: Pixmap,
+    parts: Vec<String>,
+    next: usize,
+}
+
+impl QsSheet {
+    /// A próxima peça mudou? Se sim, limpa-lhe o lugar para se desenhar outra vez.
+    fn stale(&mut self, key: String, c: &mut Canvas, (x, y, w, h): (f32, f32, f32, f32)) -> bool {
+        let i = self.next;
+        self.next += 1;
+        if self.parts.get(i) == Some(&key) {
+            return false;
+        }
+        if i < self.parts.len() {
+            self.parts[i] = key;
+        } else {
+            self.parts.push(key);
+        }
+        let (n, px) = (self.base.width() as usize * 4, |v: f32| (v * c.s).round().max(0.0) as usize);
+        let (a, b) = (px(x - 2.0) * 4, (px(x + w + 2.0) * 4).min(n));
+        for row in px(y - 1.0)..px(y + h + 1.0).min(self.base.height() as usize) {
+            c.pm.data_mut()[row * n + a..row * n + b].copy_from_slice(&self.base.data()[row * n + a..row * n + b]);
+        }
+        true
+    }
+}
+
 /// Ícones em movimento: cada um segue o seu estado com uma mola.
 struct Look {
     /// Wi-Fi na barra, e quantos arcos tem cheios
@@ -536,8 +567,8 @@ struct Look {
     blink: f32,
     charge: Spring,
     /// Botões das definições rápidas: ligado, e o salto do ícone ao tocar
-    on: [Spring; 6],
-    pop: [Spring; 6],
+    on: [Spring; panel::COUNT],
+    pop: [Spring; panel::COUNT],
     moving: bool,
     born: Instant,
     last: Instant,
@@ -571,7 +602,7 @@ struct Ui {
     slots: [usize; 4],
     edit: Option<usize>,
     app: usize,
-    on: [bool; 6],
+    on: [bool; panel::COUNT],
     bright: f32,
     clock: Clock,
     battery: Option<(u8, bool)>,
@@ -627,6 +658,7 @@ struct Ui {
     /// Círculo que segue o dedo no bloqueio: centro, raio e opacidade
     ring: Option<(f32, f32, f32, f32)>,
     spark: spark::Spark,
+    aurora: aurora::Aurora,
     charm: charm::Charm,
     /// Lado para onde o bloqueio sai; 0 é para cima
     side: f32,
@@ -664,11 +696,17 @@ struct Ui {
     drawer_l: Option<Pixmap>,
     sheet_l: Option<Pixmap>,
     win_l: Option<Pixmap>,
-    qs_l: Option<Pixmap>,
+    /// Marca se a folha das definições rápidas está em dia
+    qs_l: Option<()>,
+    sheet_qs: Option<QsSheet>,
     lock_l: Option<Pixmap>,
     /// Estado, avisos da esquerda e barra de gestos
     bars: Option<[Pixmap; 3]>,
     menu_l: Option<Pixmap>,
+    /// Como o menu estava antes de pedir a confirmação, e desde quando troca
+    menu_was: Option<(Pixmap, Instant)>,
+    /// Quanto da troca já passou, neste quadro
+    swap: f32,
     splash: Option<Splash>,
     splash_l: Option<Pixmap>,
     /// A lua desenhada já é a cheia
@@ -691,7 +729,7 @@ impl Ui {
             edit: None,
             app: 0,
             // O primeiro (Wi-Fi) vem do serviço
-            on: [false, false, false, false, false, false],
+            on: [false; panel::COUNT],
             bright: 0.7,
             clock: clock(),
             battery: None,
@@ -706,7 +744,7 @@ impl Ui {
             drawer: Panel::default(),
             win: window::Window::new(hpx as f32 / s),
             qs: Panel::default(),
-            lock: Panel { pos: 1.0, open: true, up: true, anim: None },
+            lock: Panel { pos: 1.0, open: true, up: true, ..Default::default() },
             rec: Panel::default(),
             recents: recents::Recents::default(),
             rec_l: None,
@@ -734,6 +772,7 @@ impl Ui {
             napped: false,
             ring: None,
             spark: spark::Spark::new(),
+            aurora: aurora::Aurora::new(),
             charm: charm::Charm::new(),
             side: 0.0,
             eye: (195.0, 400.0),
@@ -742,13 +781,13 @@ impl Ui {
             pad_zones: Vec::new(),
             pin: pin::Pad::default(),
             pin_wait: None,
-            pill: Panel { pos: 1.0, open: true, up: false, anim: None },
+            pill: Panel { pos: 1.0, open: true, ..Default::default() },
             touched: Instant::now(),
             pill_seen: true,
             look: Look::new(),
             volume: VOLUME_STEPS / 2,
             volume_key: None,
-            menu: Panel::default(),
+            menu: Panel { calm: true, ..Default::default() },
             armed: None,
             power: None,
             off: false,
@@ -759,9 +798,12 @@ impl Ui {
             sheet_l: None,
             win_l: None,
             qs_l: None,
+            sheet_qs: None,
             lock_l: None,
             bars: None,
             menu_l: None,
+            menu_was: None,
+            swap: 1.0,
             splash: None,
             splash_l: None,
             splash_done: false,
@@ -798,21 +840,13 @@ impl Ui {
     fn pick(&self, i: usize) -> (f32, f32, f32) {
         cell(i, 3, 25.0, self.h - 152.0, 48.0, 6.0)
     }
-    fn toggle(i: usize) -> (f32, f32, f32) {
-        // Wi-Fi e Bluetooth grandes; os outros numa fila só
-        match i {
-            0 => cell(0, 2, 16.0, 104.0, 72.0, 8.0),
-            2 => cell(1, 2, 16.0, 104.0, 72.0, 8.0),
-            1 => cell(0, 4, 16.0, 184.0, 72.0, 8.0),
-            _ => cell(i - 2, 4, 16.0, 184.0, 72.0, 8.0),
-        }
-    }
-
     // --- Desenho das camadas --------------------------------------------
 
     /// Leva cada ícone ao estado actual; devolve se algum se mexeu.
     fn animate_icons(&mut self) -> bool {
         let st = &self.wifi.status;
+        // O que as definições já sabem não se guarda duas vezes
+        (self.on[panel::SOUND], self.on[panel::LIGHT]) = (self.prefs.mode != 0, self.prefs.light);
         let look = &mut self.look;
         let joining = st.joining();
         look.there.to = (st.connected().is_some() || joining) as u8 as f32;
@@ -871,7 +905,7 @@ impl Ui {
         // Só o que existe mesmo: a rede móvel entra quando o modem a der
         let look = &self.look;
         let grown = |s: &Spring| s.x.clamp(0.0, 1.3);
-        let (plane, wifi) = (16.0 * grown(&look.on[5]), 17.0 * grown(&look.there));
+        let (plane, wifi) = (16.0 * grown(&look.on[PLANE]), 17.0 * grown(&look.there));
         if plane > 1.0 {
             c.icon(PLANE_ICON, x - 8.0 - plane / 2.0, 22.0 - plane / 2.0, plane, ink);
         }
@@ -885,7 +919,12 @@ impl Ui {
     }
 
     fn toggle_icon(&self, i: usize) -> &'static str {
-        if i == BLUETOOTH && self.bt.connected().is_some() { BT_LINKED } else { TOGGLES[i].1 }
+        match i {
+            BLUETOOTH if self.bt.connected().is_some() => BT_LINKED,
+            // Os ícones do som desligado e da vibração também vão à barra
+            panel::SOUND => panel::MODES[self.prefs.mode as usize].1,
+            _ => TOGGLES[i].2,
+        }
     }
 
     /// O que está ligado e convém lembrar, à esquerda do recorte da câmera.
@@ -1096,8 +1135,10 @@ impl Ui {
         c.pm
     }
 
-    fn draw_qs(&self) -> Pixmap {
-        let h = (QS_H * self.s).round() as usize;
+    /// O que quase nunca muda: fundo, data e botões de cima.
+    fn draw_qs_base(&self) -> Pixmap {
+        let high = panel::height(&self.prefs);
+        let h = (high * self.s).round() as usize;
         let mut c = Canvas::new(self.w, h, self.s, &self.fonts);
         // Só os cantos de baixo ficam arredondados
         c.menu(self.h, 32.0);
@@ -1110,23 +1151,62 @@ impl Ui {
             let (state, left) = hw::state(self.battery);
             c.text(&format!("{level}% · {}", left.unwrap_or(state.into())), 24.0, 82.0, 0.0, 12.5, Regular, 0.0, MUTED);
         }
-        for ((x, y, w, h), icon) in [(GEAR_AT, APPS[SETTINGS].1), (POWER_AT, widgets::POWER_ICON)] {
+        for ((x, y, w, h), icon) in [(EDIT_AT, EDIT_ICON), (GEAR_AT, APPS[SETTINGS].1), (POWER_AT, widgets::POWER_ICON)] {
             c.rect(x, y, w, h, h / 2.0, 0x24252c);
             c.icon(icon, x + w / 2.0 - 9.5, y + h / 2.0 - 9.5, 19.0, FG);
         }
+        c.rect(173.0, high - 21.0, 44.0, 5.0, 2.5, GRIP);
+        c.pm
+    }
 
-        for (i, (name, _)) in TOGGLES.iter().enumerate() {
-            let (x, y, w) = Self::toggle(i);
+    /// Põe a folha em dia, redesenhando só as peças que mudaram: um botão a
+    /// animar não pode obrigar a desenhar o painel inteiro a cada quadro.
+    fn draw_qs(&mut self) {
+        let key = format!("{}|{:?}|{:?}|{:?}", self.clock.date, self.battery, hw::state(self.battery), self.prefs.panel);
+        let mut sheet = match self.sheet_qs.take().filter(|s| s.key == key) {
+            Some(s) => s,
+            None => {
+                let base = self.draw_qs_base();
+                QsSheet { key, layer: base.clone(), base, parts: vec![], next: 0 }
+            }
+        };
+        sheet.next = 0;
+        let layer = std::mem::replace(&mut sheet.layer, Pixmap::new(1, 1).expect("folha"));
+        let mut c = Canvas::reuse(layer, self.s, &self.fonts);
+        for (&(id, _), place) in self.prefs.panel.iter().zip(panel::places(&self.prefs.panel, panel::tiles_top(&self.prefs))) {
+            let i = id as usize;
             let on = if i == 0 { self.wifi.status.on } else { self.on[i] };
-            let k = self.look.on[i].x;
-            let (bg, fg, sub) = match i {
-                MOBILE => (0x1b1c21, 0x5c5b57, 0x5c5b57),
-                _ => (mix(0x24252c, theme::accent(), k), mix(FG, BG, k), mix(MUTED, 0x4a4840, k)),
+            let big = panel::wide(place.2);
+            let name = if big { TOGGLES[i].0 } else { TOGGLES[i].1 };
+            let title = match self.wifi.status.era() {
+                Some(e) if i == 0 && self.prefs.era => format!("{name} {e}"),
+                _ if i == panel::SOUND && !big => panel::MODES[self.prefs.mode as usize].0.into(),
+                _ => name.to_string(),
             };
-            c.rect(x, y, w, 72.0, 24.0, bg);
+            // O Wi-Fi abre a lista de redes; por baixo, a rede em uso
+            let state = match (i, on) {
+                (0, true) => self.wifi.status.connected().unwrap_or("Escolher rede"),
+                (BLUETOOTH, true) if self.bt.joining() => "A ligar…",
+                (BLUETOOTH, true) => self.bt.connected().unwrap_or("Ligado"),
+                (panel::MOBILE, _) => "Ainda não há",
+                (panel::SOUND, _) => ["Ligado", "Só vibração", "Tudo calado"][self.prefs.mode as usize],
+                (panel::LOCK, _) => "Apaga o ecrã",
+                (_, true) => "Ligado",
+                _ => "Desligado",
+            };
+            let t = panel::Tile { id: i, title: &title, state: &short(state, 16), on: self.look.on[i].x };
+            let look = (self.look.on[i].x, self.look.pop[i].x);
+            let extra = match i {
+                0 => self.look.level.x,
+                BLUETOOTH => self.look.blink,
+                _ => 0.0,
+            };
+            let key = format!("{title}|{state}|{look:?}|{extra}|{}", self.toggle_icon(i));
+            if !sheet.stale(key, &mut c, (place.0, place.1, place.2, panel::TILE)) {
+                continue;
+            }
+            let (mx, my, fg, bg) = panel::tile(&mut c, &self.prefs, place, &t);
             let size = 22.0 * self.look.pop[i].x.clamp(0.4, 1.6);
-            let small = i != 0 && i != 2;
-            let (mx, my) = if small { (x + w / 2.0, y + 27.0) } else { (x + 29.0, y + 36.0) };
             let (ix, iy) = (mx - size / 2.0, my - size / 2.0);
             if i == 0 && self.wifi.status.connected().is_some() {
                 wifi::draw_icon(&mut c, ix, iy, size, self.look.level.x, fg, mix(fg, bg, 0.72));
@@ -1134,36 +1214,21 @@ impl Ui {
                 let fg = if i == BLUETOOTH { mix(mix(bg, fg, 0.25), fg, self.look.blink) } else { fg };
                 c.icon(self.toggle_icon(i), ix, iy, size, fg);
             }
-            if small {
-                let name = ["", "Dados", "", "Lanterna", "Silêncio", "Voo"][i];
-                c.text(name, mx, y + 54.0, 0.5, 11.5, Regular, 0.0, fg);
-                continue;
-            }
-            let title = match self.wifi.status.era() {
-                Some(e) if i == 0 && self.prefs.era => format!("{name} {e}"),
-                _ => name.to_string(),
-            };
-            c.text(&title, x + 52.0, y + 28.0, 0.0, 14.0, SemiBold, 0.0, fg);
-            // O Wi-Fi abre a lista de redes; por baixo, a rede em uso
-            let state = match (i, on) {
-                (0, true) => self.wifi.status.connected().unwrap_or("Escolher rede"),
-                (BLUETOOTH, true) if self.bt.joining() => "A ligar…",
-                (BLUETOOTH, true) => self.bt.connected().unwrap_or("Ligado"),
-                (_, true) => "Ligado",
-                _ => "Desligado",
-            };
-            c.text(&short(state, 16), x + 52.0, y + 47.0, 0.0, 12.0, Regular, 0.0, sub);
         }
 
-        const SUN: &str = "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.6 5.6l1.1 1.1M17.3 17.3l1.1 1.1M5.6 18.4l1.1-1.1M17.3 6.7l1.1-1.1";
         let sound = self.volume as f32 / VOLUME_STEPS as f32;
-        for (y, level, icon) in [(SLIDERS[0], self.bright, SUN), (SLIDERS[1], sound, self.speaker())] {
-            c.rect(16.0, y, 358.0, SLIDER_H, 22.0, 0x24252c);
-            c.rect(16.0, y, 52.0 + 306.0 * level, SLIDER_H, 22.0, theme::accent());
+        let round = panel::round(&self.prefs, SLIDER_H);
+        for (i, y) in panel::sliders(&self.prefs) {
+            let (level, icon) = [(self.bright, TOGGLES[panel::LIGHT].2), (sound, self.speaker())][i];
+            if !sheet.stale(format!("{level}|{icon}"), &mut c, (16.0, y, 358.0, SLIDER_H)) {
+                continue;
+            }
+            c.rect(16.0, y, 358.0, SLIDER_H, round, 0x24252c);
+            c.rect(16.0, y, 52.0 + 306.0 * level, SLIDER_H, round, theme::accent());
             c.icon(icon, 31.0, y + SLIDER_H / 2.0 - 11.0, 22.0, BG);
         }
-        c.rect(173.0, QS_H - 21.0, 44.0, 5.0, 2.5, GRIP);
-        c.pm
+        sheet.layer = c.pm;
+        self.sheet_qs = Some(sheet);
     }
 
     fn draw_splash(&self, sp: &Splash, old: Option<Pixmap>) -> Pixmap {
@@ -1292,7 +1357,8 @@ impl Ui {
             }
         }
         if self.qs.pos > 0.0 && self.qs_l.is_none() {
-            self.qs_l = Some(self.draw_qs());
+            self.draw_qs();
+            self.qs_l = Some(());
         }
     }
 
@@ -1308,6 +1374,8 @@ impl Ui {
             self.spark.prepare(self.s);
         } else if self.lock.open && self.prefs.pin.is_some() && self.haze_l.is_none() {
             self.haze_l = Some(self.draw_haze());
+        } else if self.lock.open && self.prefs.pin.is_some() && self.pad_l.is_none() {
+            self.pad_l = Some(self.draw_pad());
         } else if self.lock.open && self.win.pos > 0.0 && self.win_l.is_none() {
             // A app aberta por baixo do bloqueio é o que aparece ao abrir
             self.win_l = Some(self.draw_win());
@@ -1316,7 +1384,8 @@ impl Ui {
         } else if self.drawer_l.is_none() {
             self.draw_drawer();
         } else if self.qs_l.is_none() {
-            self.qs_l = Some(self.draw_qs());
+            self.draw_qs();
+            self.qs_l = Some(());
         } else if self.menu_l.is_none() {
             self.menu_l = Some(self.draw_menu());
         } else if self.rec_l.is_none() {
@@ -1463,11 +1532,29 @@ impl Ui {
             for d in dst.iter_mut() {
                 *d = ((*d as u16 * keep) >> 8) as u8;
             }
-            // Só as linhas dos botões têm conteúdo
+            // Só as linhas dos botões têm conteúdo. Cada um surge a subir um
+            // pouco, o segundo logo a seguir ao primeiro
             let half = (66.0 * self.s) as usize;
-            if y.abs_diff(self.hpx / 2) < half {
-                let src = self.menu_l.as_ref().expect("camada por preparar").data();
-                over(dst, &src[y * dst.len()..(y + 1) * dst.len()], (self.menu.pos * 256.0) as u32);
+            let n = dst.len();
+            for i in 0..2 {
+                let p = (self.menu.pos * 1.4 - 0.4 * i as f32).clamp(0.0, 1.0);
+                let k = p * p * (3.0 - 2.0 * p);
+                let Some(from) = y.checked_sub(((1.0 - k) * 26.0 * self.s) as usize) else { continue };
+                if k <= 0.0 || from.abs_diff(self.hpx / 2) >= half {
+                    continue;
+                }
+                let (a, b) = if i == 0 { (0, n / 8 * 4) } else { (n / 8 * 4, n) };
+                let row = from * n + a..from * n + b;
+                let now = &self.menu_l.as_ref().expect("camada por preparar").data()[row.clone()];
+                match &self.menu_was {
+                    Some((was, _)) => {
+                        let mut mid = spare(b - a);
+                        mid.copy_from_slice(&was.data()[row]);
+                        blend(&mut mid, now, (self.swap * 256.0) as u16);
+                        lay(&mut dst[a..b], &mid, (k * 256.0) as u16);
+                    }
+                    None => lay(&mut dst[a..b], now, (k * 256.0) as u16),
+                }
             }
         }
     }
@@ -1487,6 +1574,25 @@ impl Ui {
 
     /// Linha do ecrã de bloqueio, com o teclado do PIN se estiver aberto.
     fn lock_row(&self, y: usize, dst: &mut [u8]) {
+        let p = self.pad.pos.clamp(0.0, 1.0);
+        if p <= 0.0 || matches!(self.prefs.gesture, 0 | TWICE) {
+            return self.face_row(y, dst);
+        }
+        let pad = |y: usize, dst: &mut [u8]| {
+            let n = dst.len();
+            let at = y * n..(y + 1) * n;
+            dst.copy_from_slice(&self.haze_l.as_ref().expect("camada por preparar").data()[at.clone()]);
+            lay(dst, &self.pad_l.as_ref().expect("camada por preparar").data()[at], 256);
+        };
+        if p >= 1.0 {
+            return pad(y, dst);
+        }
+        // Com código, a forma escolhida descobre o teclado como abriria o início
+        self.reveal(y, dst, 1.0 - p, &|y, d| self.face_row(y, d), &pad);
+    }
+
+    /// Só o bloqueio. Ao subir e com dois toques, o teclado aparece por cima.
+    fn face_row(&self, y: usize, dst: &mut [u8]) {
         let at = y * dst.len()..(y + 1) * dst.len();
         dst.copy_from_slice(&self.lock_l.as_ref().expect("camada por preparar").data()[at.clone()]);
         self.ring_row(y, dst);
@@ -1495,10 +1601,13 @@ impl Ui {
         } else {
             self.spark.row(y, dst, self.s);
         }
+        if self.prefs.gesture == AURORA {
+            self.aurora.row(y, dst, self.s);
+        }
         if matches!(self.prefs.gesture, MOON | CAT) {
             self.charm.row(y, dst, self.charm_at(), self.s);
         }
-        if self.pad.pos > 0.0 {
+        if self.pad.pos > 0.0 && matches!(self.prefs.gesture, 0 | TWICE) {
             // Primeiro o fundo desfoca-se e leva o relógio, depois sobem as teclas
             let p = self.pad.pos;
             let k = (p / 0.55).min(1.0);
@@ -1515,9 +1624,14 @@ impl Ui {
     /// A desbloquear: o relógio sobe e desvanece-se enquanto o que está por
     /// baixo cresce até ao lugar. Segue o dedo, porque só depende da posição.
     fn unlock_row(&self, y: usize, dst: &mut [u8], under: impl Fn(usize, &mut [u8])) {
-        let p = self.lock.pos;
+        self.reveal(y, dst, self.lock.pos, &|y, d| self.lock_row(y, d), &under);
+    }
+
+    /// Tira `top` da frente de `under` à maneira da forma de desbloquear;
+    /// `p` vai de 1, tudo tapado, a 0.
+    fn reveal(&self, y: usize, dst: &mut [u8], p: f32, top: &dyn Fn(usize, &mut [u8]), under: &dyn Fn(usize, &mut [u8])) {
         if self.prefs.gesture > SIDE {
-            return self.open_row(y, dst, under);
+            return self.open_row(y, dst, 1.0 - p.clamp(0.0, 1.0), top, under);
         }
         let bg = theme::map(BG).to_le_bytes();
         let bg = [bg[0], bg[1], bg[2], 255];
@@ -1540,7 +1654,7 @@ impl Ui {
         let k = ((1.0 - (1.0 - p) * 2.0).clamp(0.0, 1.0) * 256.0) as u32;
         if k > 0 && self.side != 0.0 {
             // Para o lado, o bloqueio sai pela borda para onde o dedo vai
-            self.lock_row(y, &mut src);
+            top(y, &mut src);
             let by = (((1.0 - p) * self.w as f32) as usize).min(self.w) * 4;
             let n = dst.len() - by;
             let (to, from) = if self.side > 0.0 { (by, 0) } else { (0, by) };
@@ -1548,14 +1662,13 @@ impl Ui {
         }
         let from = y + ((1.0 - p) * self.hpx as f32) as usize;
         if k > 0 {
-            if from < self.hpx { self.lock_row(from, &mut src) } else { clear(&mut src) }
+            if from < self.hpx { top(from, &mut src) } else { clear(&mut src) }
             blend(dst, &src, k as u16);
         }
     }
 
     /// A saída própria de cada forma de desbloquear. `q` vai de 0, bloqueado, a 1.
-    fn open_row(&self, y: usize, dst: &mut [u8], under: impl Fn(usize, &mut [u8])) {
-        let q = 1.0 - self.lock.pos.clamp(0.0, 1.0);
+    fn open_row(&self, y: usize, dst: &mut [u8], q: f32, top: &dyn Fn(usize, &mut [u8]), under: &dyn Fn(usize, &mut [u8])) {
         let (w, h) = (self.w as f32, self.hpx as f32);
         // Linhas todas tapadas ou todas abertas: basta pintar um dos lados
         let radial = matches!(self.prefs.gesture, HOLD | CIRCLE | CAT);
@@ -1564,10 +1677,22 @@ impl Ui {
             let (inner, outer) = if radial { (q * far - 2.0, q * far) } else { spark::edge(self.eye, q, 390.0, self.h) };
             let dy = (y as f32 + 0.5) / self.s - self.eye.1;
             if dy.abs() > outer + 1.0 {
-                return self.lock_row(y, dst);
+                return top(y, dst);
             }
             if self.eye.0.max(390.0 - self.eye.0).hypot(dy) < inner - 1.0 {
                 return under(y, dst);
+            }
+        }
+        if self.prefs.gesture == AURORA {
+            match aurora::Aurora::plain((y as f32 + 0.5) / self.s, self.eye.1, q, self.h) {
+                Some(true) => return top(y, dst),
+                Some(false) => return under(y, dst),
+                None => {}
+            }
+            // Longe das bordas só há luz por cima de um dos dois ecrãs
+            if let Some(shut) = aurora::Aurora::side((y as f32 + 0.5) / self.s, self.eye.1, q, self.h) {
+                if shut { top(y, dst) } else { under(y, dst) }
+                return self.aurora.glow_row(y, dst, self.eye.1, q, self.h, self.s);
             }
         }
         let mut lock = spare(dst.len());
@@ -1580,7 +1705,7 @@ impl Ui {
                 let (r, dy) = (q * far, y as f32 + 0.5 - cy);
                 let half = (r * r - dy * dy).max(0.0).sqrt();
                 let (a, b) = ((cx - half).max(0.0) as usize * 4, ((cx + half).max(0.0) as usize).min(self.w) * 4);
-                self.lock_row(y, &mut lock);
+                top(y, &mut lock);
                 if a >= b {
                     return dst.copy_from_slice(&lock);
                 }
@@ -1599,13 +1724,13 @@ impl Ui {
                 let k = (1.0 - q * 1.3).clamp(0.0, 1.0);
                 if k > 0.0 {
                     let mut src = spare(dst.len());
-                    self.lock_row(sy as usize, &mut src);
+                    top(sy as usize, &mut src);
                     stretch(&mut lock, &src, zoom);
                     blend(dst, &lock, (k * 256.0) as u16);
                 }
             }
             ZIP => {
-                self.lock_row(y, &mut lock);
+                top(y, &mut lock);
                 // Posição do cursor do fecho; acima dele, o ecrã afasta-se
                 let (py, at) = (y as f32 / self.s, q * (self.h + ZIP_MORE));
                 let half = ((at - py).max(0.0) * 0.42).min(196.0);
@@ -1643,8 +1768,12 @@ impl Ui {
                     bar(190.0, 200.0, if (22.0..40.0).contains(&d) { 0.2 } else { 0.75 });
                 }
             }
+            AURORA => {
+                top(y, &mut lock);
+                self.aurora.open_row(y, dst, &lock, self.eye.1, q, self.h, self.s);
+            }
             g @ (RAYS | COLORS | MOON | WATER) => {
-                self.lock_row(y, &mut lock);
+                top(y, &mut lock);
                 let kind = match g {
                     COLORS => spark::Kind::Colors,
                     WATER => spark::Kind::Water,
@@ -1653,7 +1782,7 @@ impl Ui {
                 spark::open_row(kind, y, dst, &lock, self.eye, q, self.h, self.s);
             }
             _ => {
-                self.lock_row(y, &mut lock);
+                top(y, &mut lock);
                 blend(dst, &lock, ((1.0 - q) * 256.0) as u16);
             }
         }
@@ -1700,11 +1829,12 @@ impl Ui {
             under(y, dst);
             return self.pill_row(y, dst);
         }
-        let qh = self.qs_l.as_ref().expect("camada por preparar").height() as usize;
+        let qh = self.sheet_qs.as_ref().expect("camada por preparar").layer.height() as usize;
+        let qs_at = |r: usize| &self.sheet_qs.as_ref().expect("camada por preparar").layer.data()[r * row..(r + 1) * row];
         let shown = ((self.qs.pos * qh as f32) as usize).min(qh);
         let radius = (32.0 * self.s).ceil() as usize;
         if y + radius < shown {
-            return dst.copy_from_slice(at(&self.qs_l, y + qh - shown, row));
+            return dst.copy_from_slice(qs_at(y + qh - shown));
         }
         // Escurece o que o painel não cobre
         let keep = 256 - (self.qs.pos * 0.6 * 256.0) as u16;
@@ -1714,7 +1844,7 @@ impl Ui {
             *d = ((*d as u16 * keep) >> 8) as u8;
         }
         if y < shown {
-            let src = at(&self.qs_l, y + qh - shown, row);
+            let src = qs_at(y + qh - shown);
             over(dst, src, 256);
         }
     }
@@ -1744,14 +1874,18 @@ impl Ui {
             };
         }
         if self.qs.open {
+            let high = panel::height(&self.prefs);
+            if let Some((i, _)) = panel::sliders(&self.prefs).into_iter().find(|s| inside(p, 0.0, s.1 - 5.0, 390.0, SLIDER_H + 10.0)) {
+                return Hit::Slider(i);
+            }
+            let places = panel::places(&self.prefs.panel, panel::tiles_top(&self.prefs));
             return match p.1 {
-                y if y >= QS_H => Hit::Scrim,
-                y if y >= QS_H - 40.0 => Hit::QsBar,
-                y if y >= SLIDERS[1] - 5.0 => Hit::Slider(1),
-                y if y >= SLIDERS[0] - 5.0 => Hit::Slider(0),
+                y if y >= high => Hit::Scrim,
+                y if y >= high - 40.0 => Hit::QsBar,
+                _ if inside(p, EDIT_AT.0 - 4.0, EDIT_AT.1 - 4.0, 50.0, 50.0) => Hit::EditQs,
                 _ if inside(p, GEAR_AT.0 - 4.0, GEAR_AT.1 - 4.0, 50.0, 50.0) => Hit::Gear,
                 _ if inside(p, POWER_AT.0 - 4.0, POWER_AT.1 - 4.0, 54.0, 50.0) => Hit::Power,
-                _ => grid(6, 72.0, &Self::toggle).map_or(Hit::Nothing, Hit::Toggle),
+                _ => grid(places.len(), panel::TILE, &|i| places[i]).map_or(Hit::Nothing, |i| Hit::Toggle(self.prefs.panel[i].0 as usize)),
             };
         }
         if p.1 < 44.0 {
@@ -1809,6 +1943,7 @@ impl Ui {
         wall::warm([self.prefs.wall_lock, self.prefs.wall_home], self.w, self.hpx, self.prefs.light);
         self.forget_layers();
         (self.sheet_l, self.haze_l) = (None, None);
+        self.sheet_qs = None;
         (self.drawer_l, self.win_l, self.qs_l, self.menu_l, self.pad_l, self.rec_l) = (None, None, None, None, None, None);
         self.recents.forget_shots();
     }
@@ -1819,7 +1954,7 @@ impl Ui {
         println!("[ui] dados lidos");
         self.prefs = settings::Settings::load();
         self.prefs.apply();
-        (self.on[QUIET], self.on[PLANE]) = (self.prefs.quiet, self.prefs.plane != 0);
+        self.on[PLANE] = self.prefs.plane != 0;
         self.plane_due = self.on[PLANE];
         self.slots = self.prefs.slots;
         self.bright = self.prefs.bright;
@@ -1866,6 +2001,12 @@ impl Ui {
                 _ => self.toggle_bt(),
             },
             SETTINGS => {
+                // Ao escolher, ouve-se logo como fica
+                match a {
+                    Act::Gesture(i) => self.chime(0, &format!("abrir:{i}")),
+                    Act::Mode(1) if self.prefs.mode != 1 => self.buzz.play(60),
+                    _ => {}
+                }
                 if self.prefs_app.act(a, &mut self.prefs) {
                     self.prefs.save();
                     self.prefs.apply();
@@ -1888,8 +2029,12 @@ impl Ui {
         let Some(h) = &self.prefs.pin else { return };
         if self.pin.check(h, code) {
             self.pin.clear();
-            self.side = 0.0;
+            // A abertura nasce onde o dedo acabou de escrever
+            if let Some(p) = &self.press {
+                self.eye = p.at;
+            }
             self.lock.go(false);
+            self.chime(0, &format!("abrir:{}", self.prefs.gesture));
         } else {
             self.vibrate(60);
         }
@@ -1928,6 +2073,7 @@ impl Ui {
     fn unlock(&mut self) {
         self.ring = None;
         self.spark.leave();
+        self.aurora.leave();
         if let Some(p) = self.press.as_ref().filter(|_| !matches!(self.prefs.gesture, CIRCLE | MOON | CAT)) {
             self.eye = p.at;
         }
@@ -1935,6 +2081,7 @@ impl Ui {
             self.pad.go(true);
         } else {
             self.lock.go(false);
+            self.chime(0, &format!("abrir:{}", self.prefs.gesture));
         }
     }
 
@@ -1966,6 +2113,7 @@ impl Ui {
             RAYS => self.spark.touch(spark::Kind::Rays, p),
             COLORS => self.spark.touch(spark::Kind::Colors, p),
             WATER => self.spark.touch(spark::Kind::Water, p),
+            AURORA => self.aurora.touch(p),
             _ => {}
         }
     }
@@ -1981,14 +2129,10 @@ impl Ui {
                 -dy / self.h
             }
             SIDE => {
-                self.side = if self.prefs.pin.is_some() { 0.0 } else { dx.signum() };
+                self.side = dx.signum();
                 dx.abs() / 390.0
             }
             CIRCLE => {
-                if self.prefs.pin.is_some() {
-                    self.ring = Some((start.0, start.1, far.max(1.0), (far / 60.0).min(1.0)));
-                    return;
-                }
                 // O buraco tem o tamanho do arrasto
                 far / start.0.max(390.0 - start.0).hypot(start.1.max(self.h - start.1))
             }
@@ -1998,18 +2142,16 @@ impl Ui {
                 let mid = self.charm_at();
                 if self.charm.stroke(start, (start.0 + dx, start.1 + dy), mid) {
                     self.vibrate(12);
+                    self.chime(3, "ronrom");
                 }
                 return;
             }
             _ => return,
         };
         if self.prefs.pin.is_some() {
-            // Com código, por trás do bloqueio só aparece o teclado
-            let more = match self.prefs.gesture {
-                SIDE => 1.8,
-                ZIP => (self.h + ZIP_MORE) / 300.0,
-                _ => self.h / 300.0,
-            };
+            // Com código, por trás do bloqueio está o teclado. Ao subir não se
+            // destapa nada: basta um arrasto curto
+            let more = if self.prefs.gesture == 0 { self.h / 300.0 } else { 1.0 };
             self.pad.drag(done * more);
         } else {
             self.lock.drag(1.0 - done);
@@ -2023,12 +2165,13 @@ impl Ui {
         }
         self.ring = None;
         self.spark.leave();
+        self.aurora.leave();
         self.charm.leave();
         let done = match self.prefs.gesture {
             0 => dy < -60.0,
             SIDE => dx.abs() > 70.0,
             ZIP => dy > 140.0,
-            CIRCLE | NEARER | RAYS | COLORS | WATER => dx.hypot(dy) > 90.0,
+            CIRCLE | NEARER | RAYS | COLORS | WATER | AURORA => dx.hypot(dy) > 90.0,
             TWICE => {
                 let near = |t: &(Instant, (f32, f32))| t.0.elapsed() < Duration::from_millis(450) && (t.1.0 - p.at.0).hypot(t.1.1 - p.at.1) < 70.0;
                 let twice = tap && self.last_tap.as_ref().is_some_and(near);
@@ -2204,16 +2347,28 @@ impl Ui {
         self.island.show(island::Notice { icon: self.speaker(), name: "Volume".into(), kind: Kind::Level(level) });
     }
 
-    /// Um toque curto para se ouvir o nível; o silêncio cala-o.
+    /// Um toque curto para se ouvir o nível.
     fn tick_volume(&self) {
-        if self.on[QUIET] || self.volume == 0 {
+        self.play("volume");
+    }
+
+    /// Pede um som ao serviço; o silêncio e o volume a zero calam tudo.
+    fn play(&self, name: &str) {
+        if self.prefs.mode != 0 || self.volume == 0 {
             return;
         }
-        let msg = self.volume.to_string();
+        let msg = format!("{} {name}", self.volume);
         let _ = std::os::unix::net::UnixDatagram::unbound().and_then(|s| {
             s.set_nonblocking(true)?;
             s.send_to(msg.as_bytes(), "/run/som.sock")
         });
+    }
+
+    /// Som do sistema, se o grupo dele (em settings::SOUNDS) estiver ligado.
+    fn chime(&self, group: u8, name: &str) {
+        if self.prefs.sounds >> group & 1 == 1 {
+            self.play(name);
+        }
     }
 
     fn save_volume(&mut self) {
@@ -2229,7 +2384,13 @@ impl Ui {
 
     fn set_battery(&mut self, b: Option<(u8, bool)>) {
         if let (Some((_, was)), Some((level, is))) = (self.battery, b) {
-            if was != is && !self.on[QUIET] {
+            if was != is {
+                self.chime(1, if is { "ligar-cabo" } else { "tirar-cabo" });
+                if self.prefs.mode == panel::VIBRATE {
+                    self.vibrate(60);
+                }
+            }
+            if was != is && self.prefs.mode != panel::MUTE {
                 let icon = "M13 3L5 13.5h6L10 21l8-10.5h-6z";
                 self.announce(icon, "Carregador", Kind::Short(format!("{level}%"), is));
             }
@@ -2291,14 +2452,17 @@ impl Ui {
             }
             Hit::App(a @ (Act::Digit(_) | Act::Calc(_))) => {
                 self.app_act(a, time, (0.0, 0.0));
+                self.chime(2, "tecla");
                 return true;
             }
             Hit::Pad(d) => {
+                self.chime(2, "tecla");
                 self.unlock_key(d);
                 return true;
             }
             _ => return false,
         };
+        self.chime(2, "tecla");
         self.vibrate(12);
         // A primeira repetição demora mais, para um toque ser só um toque
         let wait = if self.repeat.is_some() { 45 } else { 400 };
@@ -2383,9 +2547,9 @@ impl Ui {
         }
         let after = self.bt.connected().map(String::from);
         match (before, after) {
-            _ if self.on[QUIET] => {}
+            _ if self.prefs.mode == panel::MUTE => {}
             (a, Some(n)) if a.as_ref() != Some(&n) => self.announce(self.bt.connected_icon(), &n, Kind::Switch(true)),
-            (Some(n), None) if self.bt.on => self.announce(TOGGLES[BLUETOOTH].1, &n, Kind::Switch(false)),
+            (Some(n), None) if self.bt.on => self.announce(TOGGLES[BLUETOOTH].2, &n, Kind::Switch(false)),
             _ => {}
         }
         self.on[BLUETOOTH] = self.bt.on;
@@ -2421,7 +2585,7 @@ impl Ui {
         }
         let after = self.wifi.status.connected().map(String::from);
         match (before, after) {
-            _ if self.on[QUIET] => {}
+            _ if self.prefs.mode == panel::MUTE => {}
             (a, Some(n)) if a.as_ref() != Some(&n) => self.announce(WIFI_ICON, &n, Kind::Switch(true)),
             (Some(_), None) => self.announce(WIFI_ICON, "Wi-Fi", Kind::Switch(false)),
             _ => {}
@@ -2588,13 +2752,14 @@ impl Ui {
                 self.menu.go(false);
             } else {
                 self.drowsy = false;
+                self.chime(0, &format!("fechar:{}", self.prefs.gesture));
                 self.sleep();
             }
         }
     }
 
     fn show_menu(&mut self) {
-        (self.armed, self.menu_l) = (None, None);
+        (self.armed, self.menu_l, self.menu_was) = (None, None, None);
         self.menu.go(true);
     }
 
@@ -2603,7 +2768,8 @@ impl Ui {
         if self.armed == Some(i) {
             return self.leave(cmd);
         }
-        (self.armed, self.menu_l) = (Some(i), None);
+        self.armed = Some(i);
+        self.menu_was = self.menu_l.take().map(|l| (l, Instant::now()));
     }
 
     fn wake(&mut self) {
@@ -2650,6 +2816,9 @@ impl Ui {
 
     /// Quanto falta para o ecrã se apagar sozinho.
     fn idle_left(&self) -> Option<Duration> {
+        if self.on[panel::AWAKE] && !self.lock.open {
+            return None;
+        }
         let limit = self.prefs.sleep_after()?;
         let busy = self.off || self.closing.is_some() || self.splash.is_some() || self.press.is_some();
         // No bloqueio não há nada para ler: apaga-se mais cedo
@@ -2843,8 +3012,8 @@ impl Ui {
                         self.drag_lock(start, dx, dy);
                     }
                     Hit::Trace => self.trace(Some(p)),
-                    Hit::StatusBar => self.qs.drag(dy / QS_H),
-                    Hit::QsBar => self.qs.drag(1.0 + dy / QS_H),
+                    Hit::StatusBar => self.qs.drag(dy / panel::height(&self.prefs)),
+                    Hit::QsBar => self.qs.drag(1.0 + dy / panel::height(&self.prefs)),
                     Hit::DrawerBar => {
                         self.drawer.up = false;
                         self.drawer.drag(1.0 - dy / self.h);
@@ -2989,9 +3158,10 @@ impl Ui {
                     self.rec.go(false);
                 }
                 Hit::Recent(recents::Zone::Outside) => self.rec.go(false),
-                Hit::Toggle(MOBILE) => {}
+                Hit::Toggle(_) if p.long => {}
+                Hit::Toggle(panel::MOBILE) => {}
                 // No ícone liga e desliga; no resto do botão abre a lista
-                Hit::Toggle(i @ (0 | BLUETOOTH)) if p.at.0 < Self::toggle(i).0 + 52.0 => {
+                Hit::Toggle(i @ (0 | BLUETOOTH)) if self.on_icon(i, p.at.0) => {
                     self.vibrate(20);
                     if i == 0 {
                         self.toggle_wifi();
@@ -3018,28 +3188,52 @@ impl Ui {
                 Hit::Wifi(k) => self.wifi_key(k, p.time),
                 Hit::App(a) => self.app_act(a, p.time, p.at),
                 Hit::Term(_) if tap => self.term.toggle_keyboard(),
+                Hit::Toggle(panel::SOUND) => {
+                    self.prefs.mode = (self.prefs.mode + 1) % panel::MODES.len() as u8;
+                    self.prefs.save();
+                    // Cada modo apresenta-se à sua maneira
+                    match self.prefs.mode {
+                        0 => self.play("volume"),
+                        _ => self.vibrate(60),
+                    }
+                    self.look.pop[panel::SOUND].v = 9.0;
+                    let (name, icon) = panel::MODES[self.prefs.mode as usize];
+                    self.announce(icon, "Modo", Kind::Text(name.into()));
+                    (self.qs_l, self.bars) = (None, None);
+                }
+                Hit::Toggle(panel::LOCK) => {
+                    self.vibrate(20);
+                    self.drowsy = false;
+                    self.chime(0, &format!("fechar:{}", self.prefs.gesture));
+                    self.sleep();
+                }
                 Hit::Toggle(i) => {
                     self.on[i] = !self.on[i];
                     self.vibrate(20);
                     if i == TORCH && !hw::torch(self.on[i]) {
                         self.on[i] = false;
-                        self.announce(TOGGLES[i].1, TOGGLES[i].0, Kind::Text("Não disponível".into()));
+                        self.announce(TOGGLES[i].2, TOGGLES[i].0, Kind::Text("Não disponível".into()));
                         return;
                     }
                     match i {
-                        QUIET => {
-                            self.prefs.quiet = self.on[i];
+                        panel::LIGHT => {
+                            self.prefs.light = self.on[i];
                             self.prefs.save();
+                            self.prefs.apply();
                         }
                         PLANE => self.set_plane(self.on[i]),
                         _ => {}
                     }
                     self.look.pop[i].v = if self.on[i] { 9.0 } else { -6.0 };
-                    let (name, icon) = TOGGLES[i];
+                    let (name, _, icon) = TOGGLES[i];
                     self.announce(icon, name, Kind::Switch(self.on[i]));
                     self.qs_l = None;
-                    self.forget_layers();
+                    self.bars = None;
+                    if i == panel::LIGHT {
+                        self.forget_all();
+                    }
                 }
+                Hit::EditQs => self.edit_qs(),
                 Hit::Scrim => self.qs.go(false),
                 Hit::MenuScrim => self.menu.go(false),
                 Hit::Gear => {
@@ -3085,19 +3279,39 @@ impl Ui {
     fn long_press_left(&self) -> Option<Duration> {
         let p = self.press.as_ref()?;
         let near = (p.at.0 - p.start.0).abs().max((p.at.1 - p.start.1).abs()) < 12.0;
-        let on_slot = matches!(p.hit, Hit::Slot(_) | Hit::Home | Hit::Widget(_)) && near && self.hit(p.at) == p.hit;
+        let on_slot = matches!(p.hit, Hit::Slot(_) | Hit::Home | Hit::Widget(_) | Hit::Toggle(_)) && near && self.hit(p.at) == p.hit;
         (on_slot && !p.long).then(|| LONG_PRESS.saturating_sub(p.since.elapsed()))
     }
 
     fn vibrate(&mut self, ms: u16) {
-        if self.prefs.vibrate && !self.on[QUIET] {
+        if self.prefs.vibrate && self.prefs.mode != panel::MUTE {
             self.buzz.play(ms);
         }
+    }
+
+    /// Tocou no símbolo do botão? Nos grandes, o resto abre a lista.
+    fn on_icon(&self, id: usize, x: f32) -> bool {
+        let mut all = self.prefs.panel.iter().zip(panel::places(&self.prefs.panel, panel::tiles_top(&self.prefs)));
+        all.find(|(t, _)| t.0 as usize == id).is_none_or(|(_, p)| !panel::wide(p.2) || x < p.0 + 52.0)
+    }
+
+    /// Abre a página que arruma as definições rápidas.
+    fn edit_qs(&mut self) {
+        self.shoot();
+        self.prefs_app.open();
+        self.win_l = None;
+        self.qs.go(false);
+        self.launch(SETTINGS, [EDIT_AT.0, EDIT_AT.1, EDIT_AT.2, EDIT_AT.3, 21.0]);
+        self.app_act(Act::PanelPage, Duration::ZERO, (0.0, 0.0));
     }
 
     fn long_press(&mut self) {
         let Some(p) = &mut self.press else { return };
         p.long = true;
+        if matches!(p.hit, Hit::Toggle(_)) {
+            self.vibrate(30);
+            return self.edit_qs();
+        }
         let edit = match p.hit {
             Hit::Slot(i) => i,
             Hit::Home | Hit::Widget(_) => WIDGETS,
@@ -3218,10 +3432,20 @@ impl Ui {
         if self.press.is_none() {
             // O toque pode perder-se, por exemplo ao apagar o ecrã
             self.spark.leave();
+        self.aurora.leave();
             self.charm.leave();
         }
         self.check_charm();
-        let d = e | self.charm.tick() | self.spark.tick() | self.pill.tick() | self.pad.tick() | self.lock.tick() | self.menu.tick() | self.rec.tick() | self.recents.tick() | self.island.tick() | self.back.tick();
+        if let Some((_, since)) = &self.menu_was {
+            self.swap = ease((since.elapsed().as_secs_f32() / SWAP).min(1.0));
+            if self.swap >= 1.0 {
+                self.menu_was = None;
+            }
+            e = true;
+        }
+        // Enquanto a aurora abre o ecrã, as ondas não param
+        let waving = self.prefs.gesture == AURORA && (self.lock.anim.is_some() || self.pad.anim.is_some());
+        let d = e | self.charm.tick() | self.spark.tick() | self.aurora.tick(waving) | self.pill.tick() | self.pad.tick() | self.lock.tick() | self.menu.tick() | self.rec.tick() | self.recents.tick() | self.island.tick() | self.back.tick();
         // Tapada pela app que se escolheu, a multitarefa já não faz falta
         if self.win.anim.is_none() && self.press.is_none() {
             self.recents.set_ghost(None);
@@ -3261,7 +3485,7 @@ impl Ui {
     }
 
     fn animating(&self) -> bool {
-        self.holding() || self.spark.moving() || self.charm.moving() || self.pad.anim.is_some() || self.pill.anim.is_some() || self.splash.is_some() || self.closing.is_some() || self.lit.is_some() || self.drawer.anim.is_some() || self.win.anim.is_some() || self.qs.anim.is_some() || self.lock.anim.is_some() || self.menu.anim.is_some()
+        self.holding() || self.spark.moving() || self.aurora.moving() || self.charm.moving() || self.pad.anim.is_some() || self.pill.anim.is_some() || self.splash.is_some() || self.closing.is_some() || self.lit.is_some() || self.drawer.anim.is_some() || self.win.anim.is_some() || self.qs.anim.is_some() || self.lock.anim.is_some() || self.menu.anim.is_some() || self.menu_was.is_some()
             || self.rec.anim.is_some() || self.recents.moving() || self.look.moving || self.island.moving() || !self.back.out.still()
     }
 }
@@ -3306,7 +3530,7 @@ fn bench(ui: &mut Ui, screen: &mut display::Display) {
     const N: usize = 20;
     let keep = (ui.prefs.gesture, ui.lock.pos, ui.lock.open, ui.drawer.pos, ui.qs.pos, ui.eye);
     let mut out = String::from("cena        pintar + mostrar, ms; pior\n");
-    let scenes = ["parado", "lista", "painel", "lua", "abre:0", "abre:3", "abre:5", "abre:6", "abre:10", "dedo:6", "dedo:7", "dedo:9", "dedo:11"];
+    let scenes = ["parado", "lista", "painel", "lua", "abre:0", "abre:3", "abre:5", "abre:6", "abre:10", "dedo:6", "dedo:7", "dedo:9", "dedo:11", "abre:12", "dedo:12", "botao", "menu", "cod:0", "cod:1", "cod:6", "cod:11"];
     for name in scenes {
         let mut line = format!("{name:9}");
         let (mut paint, mut show, mut worst) = (0.0, 0.0, 0f32);
@@ -3315,7 +3539,7 @@ fn bench(ui: &mut Ui, screen: &mut display::Display) {
         ui.lock_l = None;
         for i in 0..=N {
             let k = i as f32 / N as f32;
-            (ui.lock.pos, ui.drawer.pos, ui.qs.pos) = (0.0, 0.0, 0.0);
+            (ui.lock.pos, ui.drawer.pos, ui.qs.pos, ui.pad.pos, ui.menu.pos) = (0.0, 0.0, 0.0, 0.0, 0.0);
             match kind {
                 "lua" => {
                     let mut sp = Splash::new(None);
@@ -3325,11 +3549,15 @@ fn bench(ui: &mut Ui, screen: &mut display::Display) {
                 "lista" => ui.drawer.pos = k,
                 "painel" => ui.qs.pos = k,
                 "abre" => (ui.lock.pos, ui.eye) = (1.0 - k, (195.0, 500.0)),
+                "menu" => ui.menu.pos = k,
+                "botao" => (ui.qs.pos, ui.qs_l, ui.look.on[3].x) = (1.0, None, k),
+                "cod" => (ui.lock.pos, ui.pad.pos, ui.eye) = (1.0, k, (195.0, 500.0)),
                 "dedo" => {
                     ui.lock.pos = 1.0;
                     let p = (120.0 + 150.0 * k, 480.0 + 60.0 * k);
                     ui.shine(p);
                     ui.spark.tick();
+                    ui.aurora.tick(false);
                     ui.charm.stroke((120.0, 480.0), p, p);
                 }
                 _ => {}
@@ -3348,6 +3576,7 @@ fn bench(ui: &mut Ui, screen: &mut display::Display) {
             std::thread::sleep(Duration::from_millis(4));
         }
         ui.spark.leave();
+        ui.aurora = aurora::Aurora::new();
         ui.splash = None;
         line += &format!("  {:5.1} +{:4.1}; {:4.1}", paint / N as f32, show / N as f32, worst);
         out += &(line + "\n");
@@ -3357,6 +3586,7 @@ fn bench(ui: &mut Ui, screen: &mut display::Display) {
         }
     }
     (ui.prefs.gesture, ui.lock.pos, ui.lock.open, ui.drawer.pos, ui.qs.pos, ui.eye) = keep;
+    (ui.pad.pos, ui.menu.pos) = (0.0, 0.0);
     ui.charm.clear();
     ui.lock_l = None;
     #[cfg(target_arch = "aarch64")]

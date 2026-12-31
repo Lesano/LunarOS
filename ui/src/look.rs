@@ -94,6 +94,7 @@ pub fn main(v: &mut View, s: &Settings) {
         ("Cores", "Destaque, ícones, relógio".into(), Act::ColorPage),
         ("Ícones e menu", "Forma e transparência".into(), Act::IconPage),
         ("Barra de estado", format!("Bateria: {}", battery::STYLES[s.battery as usize].to_lowercase()), Act::BarPage),
+        ("Definições rápidas", "Botões, barras e forma".into(), Act::PanelPage),
     ];
     for (name, about, act) in rows {
         card(v, y, 54.0);
@@ -120,7 +121,7 @@ pub fn bar(v: &mut View, s: &Settings, power: Option<(u8, bool)>) {
         x += 43.0;
     }
     if s.notices {
-        v.c.icon(crate::TOGGLES[crate::TORCH].1, x, y - 7.0, 14.0, ink);
+        v.c.icon(crate::panel::TOGGLES[crate::panel::TORCH].2, x, y - 7.0, 14.0, ink);
     }
     let (level, cable) = power.unwrap_or((65, false));
     let left = if s.battery == battery::BAR {

@@ -27,15 +27,29 @@ try:
     expect("lista volta", drawer)
     tap(195, 165)
     expect("abre app", lambda a: a(10, 2) == SHEET and a(30, 200) == SHEET, "3-app")
-    swipe(195, H - 11, H - 300, release=False)
-    # O dedo não pode parar, senão abre a multitarefa
-    follows = False
-    for i in range(12):
-        pos(195, H - 300 + (12 if i % 2 else 0)); time.sleep(0.05)
-        a = shot("10-gesto-inicio")
-        follows |= a(195, 400) == SHEET and a(8, 400) == BG and a(195, H - 11) == FG
+    # O dedo não pode parar 230 ms, senão abre a multitarefa, e bem. Se foi o
+    # emulador que parou esse tempo, o gesto não vale: volta-se à app e repete-se
+    for attempt in range(4):
+        swipe(195, H - 11, H - 300, release=False)
+        follows, pause, last = False, 0, time.time()
+        for i in range(12):
+            pos(195, H - 300 + (30 if i % 2 else 0))
+            pause, last = max(pause, time.time() - last), time.time()
+            time.sleep(0.03)
+            a = shot()
+            follows |= a(195, 400) == SHEET and a(8, 400) == BG and a(195, H - 11) == FG
+        btn(False)
+        pause = max(pause, time.time() - last)
+        if pause < 0.15:
+            break
+        print(f"      o emulador parou {pause * 1000:.0f} ms: outra vez")
+        time.sleep(2)
+        if not home(shot()):
+            swipe(195, H - 11, H - 300); expect("de volta ao início", home)
+        swipe(195, H - 11, H - 200); expect("lista para repetir", drawer)
+        tap(195, 165); expect("app para repetir", lambda a: a(10, 2) == SHEET and a(30, 200) == SHEET)
+        time.sleep(0.5)
     check("app segue o dedo", follows)
-    btn(False)
     expect("deslizar para cima volta ao início", home)
     swipe(195, H - 11, H - 200)
     expect("lista de novo", drawer)
@@ -47,9 +61,9 @@ try:
     expect("lista: deslizar volta ao início", home)
     swipe(195, 20, 200)
     qs = lambda a: a(30, 114) == FG and a(195, 405) == "6b6c75"
-    expect("deslizar abre definições", lambda a: qs(a) and a(212, 230) == "24252c", "4-definicoes-rapidas")
-    tap(240, 220)
-    expect("botão liga", lambda a: qs(a) and a(212, 230) == FG)
+    expect("deslizar abre definições", lambda a: qs(a) and a(240, 190) == "24252c", "4-definicoes-rapidas")
+    tap(240, 209)
+    expect("botão liga", lambda a: qs(a) and a(240, 190) == FG)
     # Avisos à esquerda, depois da hora: conta pontos claros em x=67..139
     def notices(a):
         w = a.size[0]

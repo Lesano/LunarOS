@@ -4,7 +4,7 @@ use crate::apps::{title, Act, View};
 use crate::draw::Weight::*;
 use crate::cat::Cat;
 use crate::pin::{Entry, Pad, KINDS};
-use crate::{about, battery, face, hw, look, theme, wall, widgets, BG, FG, MUTED, SURFACE};
+use crate::{panel, about, battery, face, hw, look, theme, wall, widgets, BG, FG, MUTED, SURFACE};
 use std::fs;
 use std::io::Write;
 use std::time::Duration;
@@ -45,7 +45,17 @@ pub struct Settings {
     /// Nomes por baixo dos ícones
     pub labels: bool,
     pub vibrate: bool,
-    pub quiet: bool,
+    /// Um bit por grupo de SOUNDS
+    pub sounds: u8,
+    /// Lugar em panel::MODES: som, vibração ou silêncio
+    pub mode: u8,
+    /// Botões das definições rápidas, por ordem, e se são grandes
+    pub panel: panel::Tiles,
+    pub qs_sliders: u8,
+    pub qs_shape: u8,
+    pub qs_names: bool,
+    /// Barras por cima dos botões
+    pub qs_up: bool,
     /// Forma do código em `pin`, quantos toques tem, e se baralha os números
     pub code: u8,
     pub taps: u8,
@@ -73,7 +83,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { light: false, icon: 0, clock: 0, shape: 0, accent: 0, tiles: 0, menu: 0, wall_lock: 0, wall_home: 0, face: 0, size: 1, place: 0, battery: 0, percent: true, hour: 0, bar_wifi: true, era: true, notices: true, tint: false, labels: true, vibrate: true, quiet: false, code: 0, taps: 0, shuffle: false, hide: true, keys: 0, gesture: 0, sleep: 2, lock: 0, plane: 0, widgets: vec![], bright: 0.7, volume: 8, slots: [5, 6, 10, 9], pin: None }
+        Self { light: false, icon: 0, clock: 0, shape: 0, accent: 0, tiles: 0, menu: 0, wall_lock: 0, wall_home: 0, face: 0, size: 1, place: 0, battery: 0, percent: true, hour: 0, bar_wifi: true, era: true, notices: true, tint: false, labels: true, vibrate: true, sounds: 0b1011, mode: 0, panel: panel::default(), qs_sliders: 0, qs_shape: 0, qs_names: true, qs_up: false, code: 0, taps: 0, shuffle: false, hide: true, keys: 0, gesture: 0, sleep: 2, lock: 0, plane: 0, widgets: vec![], bright: 0.7, volume: 8, slots: [5, 6, 10, 9], pin: None }
     }
 }
 
@@ -102,8 +112,16 @@ fn upto(v: &str, end: u8, other: u8) -> u8 {
     v.parse().ok().filter(|&n| n < end).unwrap_or(other)
 }
 
+/// Grupos de sons do sistema, pela ordem dos bits em `sounds`.
+pub const SOUNDS: [(&str, &str); 4] = [
+    ("Bloquear e desbloquear", "Cada forma de desbloquear tem o seu som"),
+    ("Carregador", "Ao ligar e ao tirar o cabo"),
+    ("Teclas", "Um toque leve ao escrever"),
+    ("Gatinho", "Ronrona enquanto lhe fazes festas"),
+];
+
 /// Nome, explicação, frase no bloqueio e desenho.
-pub const GESTURES: [(&str, &str, &str, &str); 12] = [
+pub const GESTURES: [(&str, &str, &str, &str); 13] = [
     ("Subir", "Desliza para cima: o relógio sobe com o dedo", "Desliza para cima para desbloquear", "M12 20V5M6 11l6-6 6 6"),
     ("Para o lado", "Desliza para a esquerda ou para a direita", "Desliza para o lado para desbloquear", "M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"),
     ("Pressionar", "Segura o dedo até o círculo encher e abrir", "Mantém o dedo no ecrã para desbloquear", "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"),
@@ -116,6 +134,7 @@ pub const GESTURES: [(&str, &str, &str, &str); 12] = [
     ("Água", "O ecrã ondula debaixo do dedo", "Arrasta pela água", "M12 3c4 5 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 2-6 6-11z"),
     ("Fecho", "Puxa para baixo e o ecrã abre ao meio", "Puxa o fecho para baixo", "M5 3l7 9 7-9M12 12v9M10 15h4M10 18h4"),
     ("Gatinho", "Faz-lhe festas até ele te deixar entrar", "Faz festas ao gatinho", "M5 20V5l4 4h6l4-4v15zM9 13.5v.5M15 13.5v.5M10.5 17c.8.7 2.2.7 3 0"),
+    ("Aurora", "Cortinas de luz do norte seguem o dedo", "Acende a aurora", "M4 19V9M8 17V5M12 19V8M16 16V4M20 18V9M3 21c4-2 6 1 9 0s6-2 9 0"),
 ];
 
 /// Tempo sem tocar até o ecrã se apagar, e daí até bloquear, em segundos.
@@ -153,8 +172,16 @@ impl Settings {
                 "wifi_na_barra" => s.bar_wifi = v != "0",
                 "avisos" => s.notices = v != "0",
                 "barra_com_cor" => s.tint = v == "1",
+                "sons" => s.sounds = v.parse().unwrap_or(0b1011),
                 "vibrar" => s.vibrate = v != "0",
-                "silencio" => s.quiet = v == "1",
+                // Antes só havia ligado e desligado
+                "silencio" => s.mode = if v == "1" { panel::MUTE } else { 0 },
+                "modo" => s.mode = upto(v, panel::MODES.len() as u8, 0),
+                "painel" => s.panel = panel::parse(v),
+                "painel_barras" => s.qs_sliders = upto(v, panel::SLIDERS.len() as u8, 0),
+                "painel_forma" => s.qs_shape = upto(v, panel::SHAPES.len() as u8, 0),
+                "painel_barras_em_cima" => s.qs_up = v == "1",
+                "painel_nomes" => s.qs_names = v != "0",
                 "codigo" => s.code = upto(v, KINDS.len() as u8, 0),
                 "toques" => s.taps = upto(v, 11, 0),
                 "baralhar" => s.shuffle = v == "1",
@@ -197,10 +224,11 @@ impl Settings {
             self.widgets.iter().map(u8::to_string).collect::<Vec<_>>().join(","), self.bright
         );
         t += &format!(
-            "destaque={}\nfundo_bloqueio={}\nfundo_inicio={}\nmostrador={}\ntamanho={}\nlugar={}\nhora={}\nwifi_na_barra={}\navisos={}\nbarra_com_cor={}\nfundo_icones={}\nmenu={}\nsilencio={}\nvoo={}\napagar={}\nbloquear={}\ncodigo={}\ntoques={}\nbaralhar={}\ngesto={}\nesconder={}\nteclado={}\ngeracao={}\nvolume={}\n",
+            "destaque={}\nfundo_bloqueio={}\nfundo_inicio={}\nmostrador={}\ntamanho={}\nlugar={}\nhora={}\nwifi_na_barra={}\navisos={}\nbarra_com_cor={}\nfundo_icones={}\nmenu={}\nmodo={}\nvoo={}\napagar={}\nbloquear={}\ncodigo={}\ntoques={}\nbaralhar={}\ngesto={}\nesconder={}\nteclado={}\ngeracao={}\nvolume={}\nsons={}\npainel={}\npainel_barras={}\npainel_forma={}\npainel_nomes={}\npainel_barras_em_cima={}\n",
             self.accent, self.wall_lock, self.wall_home, self.face, self.size, self.place,
-            self.hour, self.bar_wifi as u8, self.notices as u8, self.tint as u8, self.tiles, self.menu, self.quiet as u8, self.plane, self.sleep, self.lock,
-            self.code, self.taps, self.shuffle as u8, self.gesture, self.hide as u8, self.keys, self.era as u8, self.volume
+            self.hour, self.bar_wifi as u8, self.notices as u8, self.tint as u8, self.tiles, self.menu, self.mode, self.plane, self.sleep, self.lock,
+            self.code, self.taps, self.shuffle as u8, self.gesture, self.hide as u8, self.keys, self.era as u8, self.volume, self.sounds,
+            panel::text(&self.panel), self.qs_sliders, self.qs_shape, self.qs_names as u8, self.qs_up as u8
         );
         if let Some(p) = &self.pin {
             t += &format!("pin={p}\n");
@@ -246,6 +274,8 @@ enum Step {
     Cat,
     Code,
     Gesture,
+    Sound,
+    Panel,
     /// Confirma o código actual antes de o trocar por outra forma ou tirar
     Check(Option<u8>),
     New,
@@ -256,6 +286,7 @@ enum Step {
 pub struct App {
     step: Step,
     pad: Pad,
+    editor: panel::Editor,
     /// Onde pôr o fundo: 0 os dois, 1 bloqueio, 2 início
     target: u8,
     /// Toques seguidos no cartão do LunarOS
@@ -342,12 +373,22 @@ impl App {
             Act::BatteryPage => self.go(Step::Battery),
             Act::Battery(i) => s.battery = i,
             Act::Vibrate => s.vibrate = !s.vibrate,
+            Act::PanelPage => {
+                self.editor.clear();
+                self.go(Step::Panel);
+            }
+            Act::TilePick(_) | Act::TileAdd(_) | Act::TileSize | Act::TileOut | Act::TileReset | Act::QsSliders(_) | Act::QsShape(_) | Act::QsNames | Act::QsUp => {
+                return self.editor.act(a, s);
+            }
+            Act::Mode(i) => s.mode = i,
+            Act::SoundPage => self.go(Step::Sound),
+            Act::Sound(i) => s.sounds ^= 1 << i,
             Act::Labels => s.labels = !s.labels,
             Act::Percent => s.percent = !s.percent,
             Act::Back => self.go(match self.step {
-                Step::Look | Step::Battery | Step::Safe | Step::About => Step::None,
+                Step::Look | Step::Battery | Step::Safe | Step::Sound | Step::About => Step::None,
                 Step::Cat => Step::About,
-                Step::Wall | Step::Face | Step::Colors | Step::Icons | Step::Bar => Step::Look,
+                Step::Wall | Step::Face | Step::Colors | Step::Icons | Step::Bar | Step::Panel => Step::Look,
                 Step::Code | Step::Gesture => Step::Safe,
                 _ => Step::Code,
             }),
@@ -470,18 +511,20 @@ impl App {
         v.back("Forma de desbloquear");
         const W: f32 = 114.0;
         for (i, (name, _, _, icon)) in GESTURES.iter().enumerate() {
-            let (x, y) = (16.0 + (i % 3) as f32 * (W + 8.0), 120.0 + (i / 3) as f32 * 108.0);
+            let (x, y) = (16.0 + (i % 3) as f32 * (W + 8.0), 120.0 + (i / 3) as f32 * 96.0);
+            // A que sobra na última fila fica ao meio
+            let x = if i == GESTURES.len() - 1 && i % 3 == 0 { 138.0 } else { x };
             let on = s.gesture == i as u8;
-            v.c.rect(x, y, W, 100.0, 24.0, SURFACE);
+            v.c.rect(x, y, W, 88.0, 24.0, SURFACE);
             if on {
-                v.c.outline(x, y, W, 100.0, 24.0, 2.0, theme::accent());
+                v.c.outline(x, y, W, 88.0, 24.0, 2.0, theme::accent());
             }
-            v.c.icon(icon, x + W / 2.0 - 16.0, y + 20.0, 32.0, if on { theme::accent() } else { FG });
-            v.c.text(name, x + W / 2.0, y + 76.0, 0.5, 13.0, SemiBold, 0.0, FG);
-            v.zone([x, y, W, 100.0], Act::Gesture(i as u8));
+            v.c.icon(icon, x + W / 2.0 - 16.0, y + 14.0, 32.0, if on { theme::accent() } else { FG });
+            v.c.text(name, x + W / 2.0, y + 66.0, 0.5, 13.0, SemiBold, 0.0, FG);
+            v.zone([x, y, W, 92.0], Act::Gesture(i as u8));
         }
-        v.c.text(GESTURES[s.gesture as usize].1, 195.0, 574.0, 0.5, 14.0, Regular, 0.0, FG);
-        v.c.text("Com código, o gesto abre primeiro o código", 195.0, 600.0, 0.5, 12.5, Regular, 0.0, MUTED);
+        v.c.text(GESTURES[s.gesture as usize].1, 195.0, 620.0, 0.5, 14.0, Regular, 0.0, FG);
+        v.c.text("Com código, o gesto abre primeiro o código", 195.0, 646.0, 0.5, 12.5, Regular, 0.0, MUTED);
     }
 
     fn draw_battery(v: &mut View, power: Option<(u8, bool)>) {
@@ -529,6 +572,8 @@ impl App {
             Step::Safe => return Self::draw_safe(v, s),
             Step::Code => return Self::draw_code(v, s),
             Step::Gesture => return Self::draw_gesture(v, s),
+            Step::Panel => return self.editor.draw(v, s),
+            Step::Sound => return Self::draw_sound(v, s),
             Step::About => return about::draw(v),
             Step::Cat => {
                 if let Some(c) = &self.cat {
@@ -555,6 +600,7 @@ impl App {
             ("Personalização", "Fundos, cores, relógio e barra", "M12 3a9 9 0 1 0 0 18c1.6 0 2-1 1.6-2.2c-.5-1.5.4-2.8 2-2.8H18a3 3 0 0 0 3-3C21 7 17 3 12 3zM7.5 11.5v.1M10.5 7.5v.1M15 7.8v.1", Act::LookPage),
             ("Bateria", hw::state(power).0, "M4 7.5h13a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2zM22 11v2M5.5 11v2M9 11v2", Act::BatteryPage),
             ("Ecrã e bloqueio", pin, "M6 11h12v9H6zM8.5 11V7.5a3.5 3.5 0 0 1 7 0V11", Act::SafePage),
+            ("Som e vibração", "Sons do sistema e das teclas", "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11", Act::SoundPage),
             ("Sobre", "Sistema e aparelho", "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5.5M12 7.6v.1", Act::AboutPage),
         ];
         let mut y = 128.0;
@@ -567,10 +613,21 @@ impl App {
             v.zone([16.0, y, 358.0, 76.0], act);
             y += 88.0;
         }
-        switch(v, y, "Vibrar ao tocar", s.vibrate, Act::Vibrate);
-        y += 72.0;
         let space = if storage() { free("/data") } else { "Sem armazenamento: nada fica guardado".into() };
-        v.c.text(&space, 195.0, y + 14.0, 0.5, 13.0, Regular, 0.0, MUTED);
+        v.c.text(&space, 195.0, y + 6.0, 0.5, 13.0, Regular, 0.0, MUTED);
+    }
+
+    fn draw_sound(v: &mut View, s: &Settings) {
+        v.back("Som e vibração");
+        look::choice(v, 116.0, "Modo", &panel::MODES.map(|m| m.0), s.mode, Act::Mode);
+        let mut y = 224.0;
+        for (i, (name, about)) in SOUNDS.iter().enumerate() {
+            switch(v, y, name, s.sounds >> i & 1 == 1, Act::Sound(i as u8));
+            v.c.text(about, 34.0, y + 72.0, 0.0, 12.5, Regular, 0.0, MUTED);
+            y += 90.0;
+        }
+        switch(v, y + 4.0, "Vibrar ao tocar", s.vibrate, Act::Vibrate);
+        v.c.text("O volume e o silêncio também mandam nestes sons", 195.0, y + 84.0, 0.5, 12.5, Regular, 0.0, MUTED);
     }
 
     fn draw_safe(v: &mut View, s: &Settings) {
@@ -634,7 +691,7 @@ mod tests {
 
     #[test]
     fn guarda_e_le() {
-        let s = Settings { light: true, icon: 3, clock: 5, shape: 1, accent: 8, tiles: 2, menu: 1, wall_lock: 7, wall_home: 2, face: 4, size: 0, place: 2, battery: 2, percent: false, hour: 2, bar_wifi: false, era: false, notices: false, tint: true, labels: false, vibrate: false, quiet: true, code: 3, taps: 7, shuffle: true, hide: false, keys: 2, gesture: 7, sleep: 4, lock: 3, plane: 5, widgets: vec![3, 0], bright: 0.25, volume: 3, slots: [9, 8, 2, 11], pin: Some("aa:bb".into()) };
+        let s = Settings { light: true, icon: 3, clock: 5, shape: 1, accent: 8, tiles: 2, menu: 1, wall_lock: 7, wall_home: 2, face: 4, size: 0, place: 2, battery: 2, percent: false, hour: 2, bar_wifi: false, era: false, notices: false, tint: true, labels: false, vibrate: false, sounds: 0b0100, mode: 2, panel: vec![(8, false), (4, true)], qs_sliders: 2, qs_shape: 1, qs_names: false, qs_up: true, code: 3, taps: 7, shuffle: true, hide: false, keys: 2, gesture: 7, sleep: 4, lock: 3, plane: 5, widgets: vec![3, 0], bright: 0.25, volume: 3, slots: [9, 8, 2, 11], pin: Some("aa:bb".into()) };
         assert_eq!(Settings::parse(&s.text()), s);
         assert_eq!(Settings::parse("lixo\nforma=x\natalhos=1,2\natalhos=99,1,2,3\n"), Settings::default());
     }

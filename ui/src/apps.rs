@@ -53,6 +53,22 @@ pub enum Act {
     Percent,
     Labels,
     Vibrate,
+    SoundPage,
+    /// Som, vibração ou silêncio
+    Mode(u8),
+    // Arrumar as definições rápidas
+    PanelPage,
+    TilePick(u8),
+    TileAdd(u8),
+    TileSize,
+    TileOut,
+    TileReset,
+    QsSliders(u8),
+    QsShape(u8),
+    QsNames,
+    QsUp,
+    /// Lugar em settings::SOUNDS
+    Sound(u8),
     CodePage,
     GesturePage,
     PinSet(u8),

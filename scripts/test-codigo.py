@@ -5,7 +5,7 @@ from painel import *
 dark = lambda a: max(a.px) < 9
 locked = lambda a: not dark(a) and a(25, dock) == BG
 page = lambda a: a(10, 2) == SHEET and a(30, 150) == SURFACE
-MARK = lambda i: (16 + i % 3 * 122 + 57, 120 + i // 3 * 108 + 50)
+MARK = lambda i: (195 if i == 12 else 16 + i % 3 * 122 + 57, 120 + i // 3 * 96 + 44)
 TOP, TOP_SET = H / 2 - 170, H / 2 - 190
 
 def relock():
@@ -32,7 +32,7 @@ gestures = {
     1: lambda: path([(80, 500), (300, 500)]),
     2: lambda: tap(195, 500, hold=1.6),
     3: lambda: path([(195, 500), (290, 590)]),
-    **{i: (lambda: path([(140, 620), (300, 420)])) for i in (5, 6, 7, 9)},
+    **{i: (lambda: path([(140, 620), (300, 420)])) for i in (5, 6, 7, 9, 12)},
     8: lambda: path([(80, 500), (330, 500)]),
     10: lambda: path([(195, 200), (195, 600)]),
     11: lambda: path([(140, H * 0.67), (250, H * 0.67)] * 4),
@@ -46,7 +46,7 @@ try:
     swipe(195, 600, 300); expect("desbloqueia", home)
     tap(238, dock + 6); time.sleep(2)
     tap(195, 518); expect("página do ecrã", page)
-    if part != "codigos":
+    if part != "codigos" and not part.startswith("animado"):
         tap(195, 486); time.sleep(1.5)
         for i, go in gestures.items():
             if only and i not in only:
@@ -55,7 +55,7 @@ try:
             relock()
             if i != 2:
                 tap(195, 500); time.sleep(0.8); check("um toque só não abre", locked(shot()))
-            if i in (3, 5, 6, 7, 8, 9, 10, 11):
+            if i in (3, 5, 6, 7, 8, 9, 10, 11, 12):
                 # A meio, com o dedo ainda no ecrã; voltar ao sítio não abre
                 still = shot()
                 path([(195, 500), (240, 560)], lift=False)
@@ -81,6 +81,24 @@ try:
         draw(TOP_SET); time.sleep(1); draw(TOP_SET); expect("guarda o desenho", page)
         relock(); swipe(195, 700, 350); time.sleep(1.5); shot("97-desenho")
         draw(TOP); expect("desenho certo abre", page)
+    # Com código, a forma escolhida também tem de animar
+    forms = [int(c) for c in part[7:].split("-") if c] if part.startswith("animado") else []
+    if forms:
+        tap(195, 402); time.sleep(1.5)
+        tap(195, 120 + 66 * 4 + 33); time.sleep(1)
+        draw(TOP_SET); time.sleep(1); draw(TOP_SET); expect("guarda o desenho", page)
+        tap(28, 88); time.sleep(1); tap(195, 486); time.sleep(1.5)
+        for i in forms:
+            tap(*MARK(i)); time.sleep(0.8); relock()
+            still = shot()
+            if i in (1, 3, 5, 10):
+                # Meio destapado: em cima o bloqueio, por baixo o teclado
+                path([(195, 300), (300, 440)], lift=False); time.sleep(1)
+                check(f"forma {i} descobre o teclado com o dedo", shot(f"c{i}-meio").px != still.px)
+                pos(195, 300); btn(False); time.sleep(1.5)
+            gestures[i](); time.sleep(0.3); shot(f"c{i}-teclado"); time.sleep(1.8)
+            expect("o teclado aparece", lambda a: not page(a) and a.px != still.px)
+            draw(TOP); time.sleep(0.3); shot(f"c{i}-abre"); expect(f"forma {i} com código abre", page)
     log = log_file.read_bytes()
     check("sem reinícios nem erros", b"encerrado" not in log and b"panicked" not in log)
 finally:

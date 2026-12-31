@@ -20,14 +20,17 @@ mod island;
 use panel::{BLUETOOTH, PLANE, TOGGLES, TORCH};
 use island::Kind;
 mod keyboard;
+mod lang;
 mod look;
 mod panel;
 mod pin;
 mod pool;
 mod recents;
 mod settings;
+mod setup;
 mod spark;
 mod spring;
+mod story;
 mod term;
 mod theme;
 mod terminal;
@@ -386,7 +389,7 @@ fn clock() -> Clock {
     };
     Clock {
         time: format!("{:02}:{:02}", tm.tm_hour, tm.tm_min),
-        date: format!("{}, {} de {}", DAYS[tm.tm_wday as usize], tm.tm_mday, MONTHS[tm.tm_mon as usize]),
+        date: format!("{}, {}", lang::tr(DAYS[tm.tm_wday as usize]), lang::day(tm.tm_mday as i64, MONTHS[tm.tm_mon as usize])),
         moon: face::phase(now),
         next: Duration::from_secs(60u64.saturating_sub(tm.tm_sec as u64).max(1)),
     }
@@ -633,6 +636,8 @@ struct Ui {
     prefs_app: settings::App,
     /// As definições já foram lidas; antes disso não se desbloqueia
     loaded: bool,
+    /// Quando abrir a lista de apps, no fim da preparação
+    menu_due: Option<Instant>,
     clock_app: apps::Clock,
     clock_drawn: Instant,
     notes: apps::Notes,
@@ -755,6 +760,7 @@ impl Ui {
             prefs: settings::Settings::default(),
             prefs_app: settings::App::default(),
             loaded: false,
+            menu_due: None,
             clock_app: apps::Clock::default(),
             clock_drawn: Instant::now(),
             notes: apps::Notes::default(),
@@ -976,7 +982,7 @@ impl Ui {
         c.rect(24.0, 383.0, 342.0, 1.0, 0.0, LINE);
         match self.calendar.next() {
             Some((name, when)) => {
-                c.text(&short(&name, 24), 24.0, 348.0, 0.0, 17.0, Regular, 0.0, FG);
+                c.raw(&short(&name, 24), 24.0, 348.0, 0.0, 17.0, Regular, 0.0, FG);
                 c.text(&when, 366.0, 348.0, 1.0, 15.0, Regular, 0.0, MUTED);
             }
             None => c.text("Sem eventos marcados", 24.0, 348.0, 0.0, 17.0, Regular, 0.0, MUTED),
@@ -1089,7 +1095,10 @@ impl Ui {
             CALENDAR => self.calendar.draw(&mut v),
             CALC => self.calc.draw(&mut v),
             BT => self.bt.draw(&mut v, self.prefs.keys),
-            SETTINGS => self.prefs_app.draw(&mut v, &self.prefs, self.battery),
+            SETTINGS => {
+                self.prefs_app.network = self.wifi.status.connected().map(String::from);
+                self.prefs_app.draw(&mut v, &self.prefs, self.battery)
+            }
             app => {
                 apps::title(&mut v, APPS[app].0);
                 let why = match app {
@@ -1889,6 +1898,9 @@ impl Ui {
                 _ => grid(places.len(), panel::TILE, &|i| places[i]).map_or(Hit::Nothing, |i| Hit::Toggle(self.prefs.panel[i].0 as usize)),
             };
         }
+        if self.preparing() && (p.1 < 44.0 || p.1 >= self.h - 40.0) {
+            return Hit::Nothing;
+        }
         if p.1 < 44.0 {
             return Hit::StatusBar;
         }
@@ -1963,8 +1975,33 @@ impl Ui {
         if !self.off {
             self.light.set(Some(self.bright));
         }
+        self.clock = clock();
         self.calendar.load();
         self.forget_all();
+        // "lunar.setup=sim" mostra a preparação no QEMU; com "nao" nunca aparece
+        let line = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
+        let asked = |t: &str| line.split_whitespace().any(|w| w.strip_prefix("lunar.setup=") == Some(t));
+        if asked("sim") || settings::storage() && !self.prefs.done && !asked("nao") {
+            self.prefs.done = false;
+            self.lock = Panel { up: true, ..Panel::default() };
+            self.launch(SETTINGS, [0.0, 0.0, 390.0, self.h, 0.0]);
+            self.win.show();
+            self.prefs_app.welcome();
+        }
+    }
+
+    /// Está na preparação da primeira vez, de onde ainda não se sai.
+    fn preparing(&self) -> bool {
+        self.win.open && self.app == SETTINGS && self.prefs_app.party() || self.prefs_app.guiding() && !self.prefs.done && self.win.open
+    }
+
+    /// Fim da festa: vai para o início e, se puxaram a barra, abre o menu.
+    fn end_party(&mut self, menu: bool) {
+        self.prefs_app.open();
+        self.win_l = None;
+        self.win.close(self.home_rect());
+        self.recents.remove(SETTINGS);
+        self.menu_due = menu.then(|| Instant::now() + Duration::from_millis(380));
     }
 
     /// Toque dentro de uma app.
@@ -2023,7 +2060,13 @@ impl Ui {
                 if self.prefs_app.act(a, &mut self.prefs) {
                     self.prefs.save();
                     self.prefs.apply();
+                    if matches!(a, Act::Lang(_) | Act::Zone(_)) {
+                        self.clock = clock();
+                    }
                     self.forget_all();
+                }
+                if a == Act::Next && self.prefs_app.party() {
+                    self.chime(3, "ronrom");
                 }
             }
             _ => {}
@@ -2435,7 +2478,8 @@ impl Ui {
             TERMINAL => self.term.open(),
             NOTES => self.notes.load(),
             CALENDAR if fresh => self.calendar.open(),
-            SETTINGS if fresh => self.prefs_app.open(),
+            // A preparação foi só escolher a rede: continua onde estava
+            SETTINGS if fresh && !self.prefs_app.guiding() => self.prefs_app.open(),
             _ => {}
         }
         if app != TERMINAL {
@@ -2604,7 +2648,7 @@ impl Ui {
             _ => {}
         }
         (self.qs_l, self.bars) = (None, None);
-        if self.app == WIFI {
+        if self.app == WIFI || self.app == SETTINGS && self.prefs_app.guiding() {
             self.win_l = None;
         }
         true
@@ -2696,7 +2740,7 @@ impl Ui {
     }
 
     fn go_home(&mut self) {
-        if self.lock.open {
+        if self.lock.open || self.preparing() {
             return;
         }
         self.shoot();
@@ -3093,6 +3137,7 @@ impl Ui {
                     self.go_back(p.time);
                 }
             }
+            Hit::Nothing if dy < -60.0 && p.start.1 >= self.h - 60.0 && self.prefs_app.teaching() => self.end_party(true),
             Hit::Lock if !self.loaded => {}
             Hit::Lock => {
                 let dx = p.at.0 - p.start.0;
@@ -3390,6 +3435,20 @@ impl Ui {
             }
         }
         let mut splash = self.splash.is_some();
+        if splash {
+            self.prefs_app.hold();
+        }
+        let (turned, over) = self.prefs_app.advance();
+        if turned {
+            self.win_l = None;
+            splash = true;
+        }
+        if over {
+            self.end_party(false);
+        }
+        if self.menu_due.take_if(|t| *t <= Instant::now()).is_some() {
+            self.drawer.go(true);
+        }
         if let Some(sp) = &mut self.splash {
             sp.step();
         }
@@ -3498,7 +3557,7 @@ impl Ui {
     }
 
     fn animating(&self) -> bool {
-        self.holding() || self.spark.moving() || self.aurora.moving() || self.charm.moving() || self.pad.anim.is_some() || self.pill.anim.is_some() || self.splash.is_some() || self.closing.is_some() || self.lit.is_some() || self.drawer.anim.is_some() || self.win.anim.is_some() || self.qs.anim.is_some() || self.lock.anim.is_some() || self.menu.anim.is_some() || self.menu_was.is_some()
+        self.menu_due.is_some() || self.holding() || self.spark.moving() || self.aurora.moving() || self.charm.moving() || self.pad.anim.is_some() || self.pill.anim.is_some() || self.splash.is_some() || self.closing.is_some() || self.lit.is_some() || self.drawer.anim.is_some() || self.win.anim.is_some() || self.qs.anim.is_some() || self.lock.anim.is_some() || self.menu.anim.is_some() || self.menu_was.is_some()
             || self.rec.anim.is_some() || self.recents.moving() || self.look.moving || self.island.moving() || !self.back.out.still()
     }
 }

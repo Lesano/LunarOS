@@ -1,0 +1,502 @@
+# Textos da interface: português de Portugal | inglês | português do Brasil.
+# O do Brasil fica de fora quando é igual. {} é um pedaço que muda.
+
+# Apps
+Telefone | Phone
+Mensagens | Messages
+Câmara | Camera | Câmera
+Música | Music
+Galeria | Gallery
+Notas | Notes
+Calendário | Calendar
+Browser | Browser | Navegador
+Relógio | Clock
+Terminal | Terminal
+Definições | Settings | Ajustes
+Calculadora | Calculator
+Todas as apps | All apps | Todos os apps
+Ainda não disponível | Not available yet
+Precisa da rede móvel, que ainda não funciona | Needs the mobile network, not working yet | Precisa da rede móvel, que ainda não funciona
+Precisa da câmara, que ainda não funciona | Needs the camera, not working yet | Precisa da câmera, que ainda não funciona
+Precisa do som, que ainda não funciona | Needs sound, not working yet
+Ainda não está feito | Not made yet | Ainda não foi feito
+Nenhuma app aberta | No open apps | Nenhum app aberto
+Fechar tudo | Close all
+
+# Datas
+domingo | Sunday
+segunda | Monday
+terça | Tuesday
+quarta | Wednesday
+quinta | Thursday
+sexta | Friday
+sábado | Saturday
+janeiro | January
+fevereiro | February
+março | March
+abril | April
+maio | May
+junho | June
+julho | July
+agosto | August
+setembro | September
+outubro | October
+novembro | November
+dezembro | December
+Janeiro | January
+Fevereiro | February
+Março | March
+Abril | April
+Maio | May
+Junho | June
+Julho | July
+Agosto | August
+Setembro | September
+Outubro | October
+Novembro | November
+Dezembro | December
+hoje | today
+amanhã | tomorrow
+Sem eventos | No events
+Sem eventos marcados | No upcoming events
+10:00 Reunião | 10:00 Meeting
+
+# Relógio e notas
+Cronómetro | Stopwatch | Cronômetro
+Temporizador | Timer
+Terminou | Time's up
+Volta | Lap
+Volta {} | Lap {}
+Zerar | Reset
+Parar | Stop
+Começar | Start
+Pausa | Pause | Pausar
+Continuar | Continue
+Cancelar | Cancel
+minutos | minutes
+Escreve aqui | Write here | Escreva aqui
+Toca em + para escrever a primeira | Tap + to write the first one | Toque em + para escrever a primeira
+Sem mais texto | No more text
+Guardar | Save | Salvar
+espaço | space
+
+# Início
+Já tens quatro. Tira um para pôr outro | You have four. Remove one to add another | Você já tem quatro. Tire um para pôr outro
+Escolhe os widgets | Choose the widgets | Escolha os widgets
+Escolhe a app para este lugar | Choose the app for this place | Escolha o app para este lugar
+Mantém premido um ícone ou o fundo para mudar | Hold an icon or the background to change it | Segure um ícone ou o fundo para mudar
+Bateria | Battery
+Desligar | Power off
+Reiniciar | Restart
+Bloquear | Lock
+Espaço | Storage
+Memória | Memory
+Fraco | Weak
+Bom | Good
+Forte | Strong
+Médio | Medium
+Sem rede | No network
+Toca para escolher | Tap to choose | Toque para escolher
+Desligado | Off
+livres de {} GB | free of {} GB
+Sem espaço | No storage
+Nada fica guardado | Nothing is saved | Nada fica salvo
+de {} GB em uso | of {} GB in use
+
+# Definições rápidas
+Dados móveis | Mobile data
+Dados | Data
+Lanterna | Torch
+Som | Sound
+Modo | Mode
+Modo de voo | Flight mode | Modo avião
+Voo | Flight | Avião
+Modo claro | Light mode
+Claro | Light
+Sempre aceso | Always on
+Aceso | Awake | Aceso
+Vibração | Vibration
+Silêncio | Silent
+Escolher rede | Choose network
+A ligar… | Connecting… | Conectando…
+Ligado | On
+Ainda não há | Not yet
+Só vibração | Vibrate only
+Tudo calado | All quiet | Tudo quieto
+Apaga o ecrã | Turns the screen off | Apaga a tela
+Não disponível | Not available
+Definições rápidas | Quick settings | Ajustes rápidos
+Toca no lugar para onde vai | Tap where it should go | Toque no lugar para onde vai
+Junta botões aqui em baixo | Add buttons down here | Junte botões aqui embaixo
+Toca num botão para o mudar | Tap a button to change it | Toque em um botão para mudar
+Escolhido | Chosen
+Grande | Large
+Pôr pequeno | Make small | Deixar pequeno
+Pôr grande | Make large | Deixar grande
+Tirar | Remove
+Já lá estão todos | They are all there | Já estão todos
+Barras | Sliders
+Forma | Shape
+Os dois | Both
+Brilho | Brightness
+Volume | Volume
+Nenhum | None
+Suave | Soft
+Redondo | Round
+Reto | Square
+Barras por cima dos botões | Sliders above the buttons | Barras acima dos botões
+Nomes nos pequenos | Names on small ones
+Repor | Reset | Restaurar
+
+# Ligar, desligar e bloqueio
+A reiniciar | Restarting | Reiniciando
+A desligar | Powering off | Desligando
+Toca outra vez | Tap again | Toque de novo
+Toca o teu código | Tap your code | Toque o seu código
+Faz o teu desenho | Draw your pattern | Faça o seu desenho
+Escreve o PIN | Enter the PIN | Digite o PIN
+Carrega no botão para ligar | Press the button to turn on | Aperte o botão para ligar
+Bateria fraca | Low battery
+Carregador | Charger
+PIN livre | Free PIN
+4 a 8 números | 4 to 8 numbers
+PIN de 4 | 4-digit PIN
+Abre ao quarto número | Opens on the fourth number | Abre no quarto número
+PIN de 6 | 6-digit PIN
+Abre ao sexto número | Opens on the sixth number | Abre no sexto número
+Toques | Knocks
+6 a 10 toques em quatro cantos | 6 to 10 taps on four corners
+Desenho | Pattern
+Une pelo menos 4 pontos | Join at least 4 dots | Ligue pelo menos 4 pontos
+Pelo menos {} toques | At least {} taps
+Pelo menos {} números | At least {} numbers
+Código errado | Wrong code
+Muitas tentativas. Espera {} s | Too many attempts. Wait {} s | Muitas tentativas. Espere {} s
+Não são iguais. Começa outra vez | They don't match. Start again | Não são iguais. Comece de novo
+
+# Definições
+Redes e palavras-passe | Networks and passwords | Redes e senhas
+Aparelhos por perto | Nearby devices
+Personalização | Personalisation
+Fundos, cores, relógio e barra | Wallpapers, colours, clock and bar
+Ecrã e bloqueio | Screen and lock | Tela e bloqueio
+Sem código | No code
+Som e vibração | Sound and vibration
+Sons do sistema e das teclas | System and key sounds
+Experimentar cada peça | Try each part | Testar cada peça
+Sobre | About
+Sistema e aparelho | System and device
+Sem armazenamento: nada fica guardado | No storage: nothing is saved | Sem armazenamento: nada fica salvo
+{} GB livres de {} GB | {} GB free of {} GB
+Bloquear e desbloquear | Lock and unlock
+Cada forma de desbloquear tem o seu som | Each way to unlock has its own sound
+Ao ligar e ao tirar o cabo | When plugging and unplugging | Ao ligar e tirar o cabo
+Teclas | Keys
+Um toque leve ao escrever | A light tap as you type | Um toque leve ao digitar
+Gatinho | Kitten
+Ronrona enquanto lhe fazes festas | Purrs while you pet it | Ronrona enquanto você faz carinho
+Vibrar ao tocar | Vibrate on tap
+O volume e o silêncio também mandam nestes sons | Volume and silent mode also apply here | O volume e o silêncio também valem aqui
+Apagar o ecrã | Turn off the screen | Apagar a tela
+Bloquear depois de se apagar | Lock after turning off | Bloquear depois de apagar
+O botão de ligar bloqueia sempre logo | The power button always locks at once | O botão de ligar sempre bloqueia na hora
+Nunca | Never
+Logo | At once | Na hora
+Código | Code
+Forma de desbloquear | Way to unlock
+Baralhar os números | Shuffle the numbers | Embaralhar os números
+Esconder o que toco | Hide what I tap
+O ecrã não mostra o código que estás a pôr | The screen doesn't show the code you enter | A tela não mostra o código que você digita
+Tirar o código | Remove the code
+Código actual | Current code | Código atual
+Repete | Repeat | Repita
+Com código, o gesto abre primeiro o código | With a code, the gesture opens the code first
+
+# Formas de desbloquear
+Subir | Swipe up
+Desliza para cima: o relógio sobe com o dedo | Swipe up: the clock follows your finger | Deslize para cima: o relógio sobe com o dedo
+Desliza para cima para desbloquear | Swipe up to unlock | Deslize para cima para desbloquear
+Para o lado | Sideways
+Desliza para a esquerda ou para a direita | Swipe left or right | Deslize para a esquerda ou para a direita
+Desliza para o lado para desbloquear | Swipe sideways to unlock | Deslize para o lado para desbloquear
+Pressionar | Press
+Segura o dedo até o círculo encher e abrir | Hold until the circle fills and opens | Segure o dedo até o círculo encher e abrir
+Mantém o dedo no ecrã para desbloquear | Hold the screen to unlock | Segure o dedo na tela para desbloquear
+Círculo | Circle
+Arrasta e vês logo o que está por baixo | Drag and see what is underneath | Arraste e veja o que está por baixo
+Arrasta em qualquer direção | Drag in any direction | Arraste em qualquer direção
+Dois toques | Double tap
+Toca duas vezes seguidas | Tap twice in a row | Toque duas vezes seguidas
+Toca duas vezes para desbloquear | Double tap to unlock | Toque duas vezes para desbloquear
+Aproximar | Zoom
+O ecrã cresce com o dedo e desaparece | The screen grows with your finger and fades | A tela cresce com o dedo e desaparece
+Arrasta para aproximar | Drag to zoom | Arraste para aproximar
+Raios de luz | Light rays
+Um sol segue o dedo e abre em luz | A sun follows your finger and bursts into light
+Arrasta a luz para desbloquear | Drag the light to unlock | Arraste a luz para desbloquear
+Cores | Colours
+Bolhas de cor por onde o dedo passa | Bubbles of colour where your finger goes
+Arrasta para espalhar as cores | Drag to spread the colours | Arraste para espalhar as cores
+Lua | Moon
+Arrasta e a lua enche; cheia, abre | Drag to fill the moon; when full, it opens | Arraste e a lua enche; cheia, abre
+Enche a lua | Fill the moon | Encha a lua
+Água | Water
+O ecrã ondula debaixo do dedo | The screen ripples under your finger | A tela ondula debaixo do dedo
+Arrasta pela água | Drag through the water | Arraste pela água
+Fecho | Zip | Zíper
+Puxa para baixo e o ecrã abre ao meio | Pull down and the screen opens in two | Puxe para baixo e a tela abre ao meio
+Puxa o fecho para baixo | Pull the zip down | Puxe o zíper para baixo
+Faz-lhe festas até ele te deixar entrar | Pet it until it lets you in | Faça carinho até ele deixar você entrar
+Faz festas ao gatinho | Pet the kitten | Faça carinho no gatinho
+Aurora | Aurora
+Cortinas de luz do norte seguem o dedo | Northern lights follow your finger
+Acende a aurora | Light up the aurora | Acenda a aurora
+
+# Personalização
+Bloqueio | Lock
+Início | Home
+Fundo de ecrã | Wallpaper | Papel de parede
+Relógio do bloqueio | Lock screen clock
+Destaque, ícones, relógio | Accent, icons, clock
+Ícones e menu | Icons and menu
+Forma e transparência | Shape and transparency
+Barra de estado | Status bar | Barra de status
+Botões, barras e forma | Buttons, sliders and shape
+Percentagem da bateria | Battery percentage | Porcentagem da bateria
+Hora | Time
+Só nas apps | Only in apps | Só nos apps
+Sempre | Always
+Ícone do Wi-Fi | Wi-Fi icon
+Com número | With number
+Sem número | No number
+Avisos do que está ligado | Show what is turned on
+Usar a cor de destaque | Use the accent colour
+Cor do relógio | Clock colour
+Cor de destaque | Accent colour
+Destaque igual ao fundo | Accent from the wallpaper
+Cor dos ícones | Icon colour
+Forma dos ícones | Icon shape
+Fundo dos ícones | Icon background
+Menu e definições rápidas | Menu and quick settings | Menu e ajustes rápidos
+Nomes dos ícones | Icon names
+Quadrado | Square
+Cheio | Solid | Cheio
+Translúcido | Translucent
+Sem fundo | No background
+Vidro | Glass
+Liso | Plain
+Puro | Pure black
+Estrelas | Stars
+Fases | Phases
+Serra | Mountains
+Eclipse | Eclipse
+Fino | Thin
+Grosso | Bold
+Duas linhas | Two lines
+Ponteiros | Hands
+Pequeno | Small
+Em cima | Top
+Ao meio | Middle | No meio
+Em baixo | Bottom | Embaixo
+Lua nova | New moon
+Lua crescente | Waxing crescent
+Quarto crescente | First quarter
+Quase cheia | Almost full
+Lua cheia | Full moon
+Lua minguante | Waning gibbous
+Quarto minguante | Last quarter
+Quase nova | Waning crescent
+Horizontal | Horizontal
+Vertical | Vertical
+Bola | Ring
+Texto | Text
+Pílula | Pill
+Barra | Bar
+Pixel | Pixel
+Nenhuma | None
+
+# Bateria
+A carregar | Charging | Carregando
+Carregada | Charged
+Já podes tirar o cabo | You can unplug the cable | Você já pode tirar o cabo
+Usa um carregador de parede | Use a wall charger | Use um carregador de parede
+Fora do carregador | Not on the charger
+Sem leitura | No reading
+A usar bateria | On battery | Usando a bateria
+Ligada, mas não sobe | Plugged in, but not rising | Conectada, mas não sobe
+Corrente | Current
+{} A a entrar | {} A in | {} A entrando
+{} A a sair | {} A out | {} A saindo
+Tensão | Voltage
+Temperatura | Temperature
+Porta USB, até {} A | USB port, up to {} A
+De parede, até {} A | Wall charger, up to {} A
+faltam {} min | {} min left
+faltam {} h {} | {} h {} left
+
+# Sobre
+Versão {} | Version {}
+Desconhecido | Unknown
+Aparelho | Device
+Processador | Processor
+{} núcleos | {} cores
+Ecrã | Screen | Tela
+{} MB de {} GB | {} MB of {} GB
+Espaço livre | Free space
+Sem armazenamento | No storage
+{} GB de {} GB | {} GB of {} GB
+{} °C no processador | {} °C on the processor
+Ligado há | Up for | Ligado há
+Programas do Terminal | Terminal programs
+Licença | Licence
+GPL-3.0 ou posterior | GPL-3.0 or later
+miau? | meow?
+prrr… | purr…
+mais uma festinha! | one more pat! | mais um carinho!
+mrrp | mrrp
+prrr prrr prrr | purr purr purr
+gosto de ti | I like you | gosto de você
+zzz… | zzz…
+Faz-lhe uma festinha | Give it a pat | Faça um carinho
+Peixinhos! | Little fish!
+1 festinha | 1 pat | 1 carinho
+{} festinhas | {} pats | {} carinhos
+
+# Hardware
+Altifalante | Speaker | Alto-falante
+Toca para ouvir | Tap to hear | Toque para ouvir
+Toca para sentir | Tap to feel | Toque para sentir
+Acesa | On
+Toca para acender | Tap to light | Toque para acender
+Toque | Touch
+2,4 e 5 GHz | 2.4 and 5 GHz
+Não responde | Not responding
+Ainda não funcionam | Not working yet
+Impressão digital | Fingerprint
+Câmaras | Cameras | Câmeras
+Microfone | Microphone
+Rede móvel | Mobile network
+Rede móvel (a arrancar) | Mobile network (starting) | Rede móvel (iniciando)
+Rotação e proximidade | Rotation and proximity
+Auscultadores USB-C | USB-C headphones | Fones USB-C
+
+# Wi-Fi
+Endereço IP | IP address
+Máscara | Netmask
+Router | Router | Roteador
+Cada campo tem quatro números, como 192.168.1.50 | Each field has four numbers, like 192.168.1.50
+A máscara costuma ser 255.255.255.0 | The netmask is usually 255.255.255.0
+O endereço e o router têm de ser da mesma rede | Address and router must be on the same network | O endereço e o roteador têm que ser da mesma rede
+Esse endereço é o do router | That address is the router's | Esse endereço é o do roteador
+Esse endereço está reservado | That address is reserved
+Falta o DNS; pode ser o do router | DNS is missing; the router's will do | Falta o DNS; pode ser o do roteador
+Fora do alcance | Out of range
+Guardada | Saved | Salva
+Ao alcance | In range
+Estado | Status
+Sinal | Signal
+Banda | Band
+canal {} | channel {}
+2,4 GHz | 2.4 GHz
+Segurança | Security
+Antiga, não suportada | Old, not supported
+Nenhuma, rede aberta | None, open network
+Geração | Generation
+Velocidade | Speed
+A medir… | Measuring… | Medindo…
+MAC do telemóvel | Phone MAC | MAC do celular
+Ligar | Connect | Conectar
+Mudar o endereço IP | Change the IP address
+Automático | Automatic
+Manual | Manual
+Esquecer rede | Forget network
+O router escolhe o endereço do telemóvel. | The router chooses the phone's address. | O roteador escolhe o endereço do celular.
+Só para a rede {}. | Only for the network {}.
+Escolhe um que mais ninguém use na tua rede | Pick one nobody else uses on your network | Escolha um que ninguém mais use na sua rede
+Palavra-passe | Password | Senha
+Pelo menos 8 caracteres | At least 8 characters
+A ligar o rádio… | Turning the radio on… | Ligando o rádio…
+A procurar redes… | Looking for networks… | Procurando redes…
+Toca para ligar, ou na seta para mais | Tap to connect, or the arrow for more | Toque para conectar, ou na seta para mais
+Ligado, sem internet | Connected, no internet | Conectado, sem internet
+O router não dá endereço | The router gives no address | O roteador não dá endereço
+Palavra-passe errada | Wrong password | Senha errada
+A rede não respondeu | The network did not answer
+A rede recusou a ligação | The network refused the connection | A rede recusou a conexão
+Ligação perdida | Connection lost | Conexão perdida
+Segurança antiga (WEP ou WPA) não suportada | Old security (WEP or WPA) not supported
+A rede já não está ao alcance | The network is out of range | A rede não está mais ao alcance
+A palavra-passe tem 8 a 63 caracteres | The password has 8 to 63 characters | A senha tem de 8 a 63 caracteres
+Rede com segurança desconhecida | Unknown network security
+WPA3 ainda não é suportado | WPA3 is not supported yet
+Tipo de segurança não suportado | Security type not supported
+Cifra não suportada | Cipher not supported
+
+# Bluetooth
+Este aparelho não tem Bluetooth | This device has no Bluetooth
+O rádio não respondeu. Desliga e liga outra vez | The radio did not answer. Turn it off and on | O rádio não respondeu. Desligue e ligue de novo
+A procurar aparelhos… | Looking for devices… | Procurando aparelhos…
+Toca num teclado, rato ou comando para ligar | Tap a keyboard, mouse or gamepad to connect | Toque em um teclado, mouse ou controle
+Teclas do teclado | Keyboard layout
+Português | Portuguese
+Brasil | Brazilian
+Americano | American
+Emparelhado | Paired | Pareado
+Os auscultadores ficam para quando houver som | Headphones will come later | Os fones ficam para depois
+Por agora só teclados, ratos e comandos | Only keyboards, mice and gamepads for now | Por enquanto só teclados, mouses e controles
+O aparelho não ligou. Está ligado e por perto? | The device did not connect. Is it on and nearby? | O aparelho não conectou. Está ligado e perto?
+{} não ligou. Está ligado e por perto? | {} did not connect. Is it on and nearby? | {} não conectou. Está ligado e perto?
+Não emparelhou. Põe o aparelho em modo de emparelhar e tenta outra vez | Pairing failed. Put it in pairing mode and try again | Não pareou. Ponha o aparelho em modo de pareamento e tente de novo
+Escreve {} no teclado e carrega em Enter | Type {} on the keyboard and press Enter | Digite {} no teclado e aperte Enter
+
+# Idioma, hora e preparação
+Idioma e hora | Language and time
+Idioma | Language
+Fuso horário | Time zone
+Repetir a preparação | Run the setup again | Repetir a preparação
+Lisboa | Lisbon
+Açores | Azores
+Londres | London
+Madrid e Paris | Madrid and Paris | Madri e Paris
+Luanda | Luanda
+Cabo Verde | Cape Verde
+Bissau | Bissau
+Maputo | Maputo
+São Paulo | São Paulo
+Manaus | Manaus
+Rio Branco | Rio Branco
+Noronha | Noronha
+Nova Iorque | New York | Nova York
+Chicago | Chicago
+Los Angeles | Los Angeles
+Nova Deli | New Delhi | Nova Déli
+Pequim | Beijing
+Tóquio e Díli | Tokyo and Dili | Tóquio e Díli
+Sydney | Sydney
+Auckland | Auckland
+Olá | Hello
+Escolhe o teu idioma | Choose your language | Escolha o seu idioma
+Onde estás? | Where are you? | Onde você está?
+Para a hora ficar certa, também no verão | So the time is right, in summer too
+Liga-te à internet | Connect to the internet | Conecte-se à internet
+Acerta a hora e deixa instalar programas | It sets the time and lets you install programs | Acerta a hora e permite instalar programas
+Sem ligação | Not connected | Sem conexão
+Escolhe o aspeto | Choose the look | Escolha o visual
+Podes mudar tudo depois, em Personalização | You can change it all later in Personalisation | Você pode mudar tudo depois, em Personalização
+Escuro | Dark
+Protege o telemóvel | Protect the phone | Proteja o celular
+Escolhe um código, ou deixa para depois | Choose a code, or leave it for later | Escolha um código, ou deixe para depois
+Tudo pronto | All set
+Quatro gestos para começar | Four gestures to get started
+Ir para o início | Go home | Ir para o início
+Puxa a barra de baixo para cima | Pull the bottom bar up | Puxe a barra de baixo para cima
+Puxa para baixo a partir do topo | Pull down from the top | Puxe para baixo a partir do topo
+Trocar de app | Switch apps
+Puxa a barra para cima e segura | Pull the bar up and hold | Puxe a barra para cima e segure
+Voltar atrás | Go back | Voltar
+Puxa para dentro a partir do lado | Pull in from the side | Puxe para dentro a partir do lado
+Agora não | Not now
+Boas-vindas à Lua! | Welcome to the Moon!
+Está tudo pronto | Everything is ready
+As tuas apps moram aqui em baixo | Your apps live down here | Seus apps moram aqui embaixo
+Puxa a barra para cima | Pull the bar up | Puxe a barra para cima

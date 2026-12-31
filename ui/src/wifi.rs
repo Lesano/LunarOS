@@ -291,9 +291,11 @@ impl Page {
         n.ssid == self.status.ssid && matches!(self.status.phase.as_str(), "ligado" | "a-ligar")
     }
 
-    fn title(c: &mut Canvas, t: &str) {
+    fn title(c: &mut Canvas, t: &str, own: bool) {
         c.icon("M15 5l-7 7 7 7", 18.0, 76.0, 24.0, FG);
-        c.text(&short(t, 24), 52.0, 88.0, 0.0, 22.0, Bold, 0.0, FG);
+        // O nome da rede não se traduz
+        let t = if own { t.into() } else { crate::lang::tr(t) };
+        c.raw(&short(&t, 24), 52.0, 88.0, 0.0, 22.0, Bold, 0.0, FG);
     }
 
     fn rows_of(&self, n: &Net) -> Vec<(&'static str, String)> {
@@ -329,14 +331,14 @@ impl Page {
     }
 
     fn draw_info(&self, c: &mut Canvas, n: &Net) {
-        Self::title(c, &n.ssid);
+        Self::title(c, &n.ssid, true);
         let rows = self.rows_of(n);
         c.rect(16.0, 116.0, 358.0, rows.len() as f32 * 38.0 + 8.0, 22.0, SURFACE);
         for (i, (name, value)) in rows.iter().enumerate() {
             let mid = 120.0 + 38.0 * (i as f32 + 0.5);
             let bad = i == 0 && n.ssid == self.status.ssid && self.status.phase == "falhou";
             c.text(name, 34.0, mid, 0.0, 14.0, SemiBold, 0.0, FG);
-            c.text(&short(value, 32), 356.0, mid, 1.0, 13.0, Regular, 0.0, if bad { ERROR } else { MUTED });
+            c.text(&short(&crate::lang::tr(value), 32), 356.0, mid, 1.0, 13.0, Regular, 0.0, if bad { ERROR } else { MUTED });
         }
         if !n.saved && !self.mine(n) {
             if n.mhz > 0 && !n.old {
@@ -362,7 +364,7 @@ impl Page {
     }
 
     fn draw_edit(c: &mut Canvas, e: &Edit, ssid: &str) {
-        Self::title(c, "Endereço IP");
+        Self::title(c, "Endereço IP", false);
         c.rect(16.0, 116.0, 358.0, 46.0, 18.0, SURFACE);
         for (i, t) in ["Automático", "Manual"].into_iter().enumerate() {
             let (x, on) = (20.0 + i as f32 * 175.0, e.by_hand == (i == 1));
@@ -381,7 +383,7 @@ impl Page {
             let on = i == e.at;
             c.rect(16.0, y, 358.0, 48.0, 16.0, if on { 0x2b2c34 } else { SURFACE });
             c.text(name, 34.0, y + 24.0, 0.0, 14.0, SemiBold, 0.0, if on { FG } else { MUTED });
-            c.text(&e.values[i], 352.0, y + 24.0, 1.0, 16.0, Regular, 0.0, FG);
+            c.raw(&e.values[i], 352.0, y + 24.0, 1.0, 16.0, Regular, 0.0, FG);
             if on {
                 c.rect(355.0, y + 14.0, 2.0, 20.0, 1.0, FG);
             }
@@ -405,7 +407,7 @@ impl Page {
 
     fn draw_password(&self, c: &mut Canvas, ssid: &str) {
         c.icon("M15 5l-7 7 7 7", 18.0, 76.0, 24.0, FG);
-        c.text(&short(ssid, 20), 52.0, 88.0, 0.0, 24.0, Bold, 0.0, FG);
+        c.raw(&short(ssid, 20), 52.0, 88.0, 0.0, 24.0, Bold, 0.0, FG);
         c.text("Palavra-passe", 24.0, 146.0, 0.0, 14.0, Regular, 0.0, MUTED);
         c.rect(16.0, 164.0, 358.0, 56.0, 18.0, SURFACE);
         // A última letra vê-se sempre, para confirmar a tecla
@@ -420,7 +422,7 @@ impl Page {
         if n == 0 {
             c.text("Pelo menos 8 caracteres", 34.0, 192.0, 0.0, 16.0, Regular, 0.0, GRIP);
         } else {
-            c.text(&shown, 34.0, 192.0, 0.0, 18.0, Regular, 0.0, FG);
+            c.raw(&shown, 34.0, 192.0, 0.0, 18.0, Regular, 0.0, FG);
         }
         let eye = "M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z";
         c.icon(eye, 334.0, 180.0, 24.0, if self.show { FG } else { GRIP });
@@ -461,9 +463,9 @@ impl Page {
             };
             let color = if mine && st.phase == "falhou" { ERROR } else { sub };
             let mid = y + (ROW_H - 8.0) / 2.0;
-            c.text(&short(&n.ssid, 23), 34.0, if line.is_some() { mid - 9.0 } else { mid }, 0.0, 16.0, SemiBold, 0.0, fg);
+            c.raw(&short(&n.ssid, 23), 34.0, if line.is_some() { mid - 9.0 } else { mid }, 0.0, 16.0, SemiBold, 0.0, fg);
             if let Some(l) = &line {
-                c.text(&short(l, 40), 34.0, mid + 11.0, 0.0, 12.0, Regular, 0.0, color);
+                c.text(&short(&crate::lang::tr(l), 40), 34.0, mid + 11.0, 0.0, 12.0, Regular, 0.0, color);
             }
             // Arcos cheios conforme o sinal, os outros esbatidos
             draw_icon(c, 300.0, mid - 12.0, 24.0, level(n.dbm) as f32, fg, if active { 0xb5b1a6 } else { 0x3a3b44 });

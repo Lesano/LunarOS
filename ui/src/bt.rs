@@ -172,7 +172,7 @@ impl Page {
                 _ => "",
             };
             let up = if about.is_empty() { 0.0 } else { 9.0 };
-            v.c.text(&crate::short(&d.name, 25), 70.0, y + 28.0 - up, 0.0, 15.5, SemiBold, 0.0, fg);
+            v.c.raw(&crate::short(&d.name, 25), 70.0, y + 28.0 - up, 0.0, 15.5, SemiBold, 0.0, fg);
             v.c.text(about, 70.0, y + 39.0, 0.0, 12.0, Regular, 0.0, sub);
             v.zone([16.0, y, 358.0, ROW - 8.0], Act::BtDevice(i as u8));
             if ["ligado", "guardado"].contains(&d.state.as_str()) {

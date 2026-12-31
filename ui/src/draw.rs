@@ -327,7 +327,15 @@ impl<'a> Canvas<'a> {
 
     /// Texto centrado na vertical em `cy`. `align`: 0 esquerda, 0.5 centro, 1 direita.
     #[allow(clippy::too_many_arguments)]
+    /// Texto da interface, no idioma escolhido.
+    #[allow(clippy::too_many_arguments)]
     pub fn text(&mut self, t: &str, x: f32, cy: f32, align: f32, size: f32, w: Weight, spacing: f32, hex: u32) {
+        self.raw(&crate::lang::tr(t), x, cy, align, size, w, spacing, hex);
+    }
+
+    /// Texto de quem usa: notas, nomes de redes. Nunca se traduz.
+    #[allow(clippy::too_many_arguments)]
+    pub fn raw(&mut self, t: &str, x: f32, cy: f32, align: f32, size: f32, w: Weight, spacing: f32, hex: u32) {
         let fonts = self.fonts;
         let font = &fonts.0[w as usize];
         let px = size * self.s;

@@ -37,6 +37,11 @@ impl Window {
         }
     }
 
+    /// Aberta de imediato, sem crescer de lado nenhum.
+    pub fn show(&mut self) {
+        (self.open, self.pos, self.rect, self.anim) = (true, 1.0, self.full, None);
+    }
+
     pub fn close(&mut self, to: Rect) {
         self.open = false;
         if self.pos > 0.0 {

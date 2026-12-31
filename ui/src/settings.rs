@@ -4,7 +4,7 @@ use crate::apps::{title, Act, View};
 use crate::draw::Weight::*;
 use crate::cat::Cat;
 use crate::pin::{Entry, Pad, KINDS};
-use crate::{hardware, panel, about, battery, face, hw, look, theme, wall, widgets, BG, FG, MUTED, SURFACE};
+use crate::{hardware, lang, panel, setup, story, about, battery, face, hw, look, theme, wall, widgets, BG, FG, MUTED, SURFACE};
 use std::fs;
 use std::io::Write;
 use std::time::Duration;
@@ -16,6 +16,11 @@ const READY: &str = "/run/dados";
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Settings {
+    /// Lugares em lang::NAMES e em lang::ZONES
+    pub lang: u8,
+    pub zone: u8,
+    /// A preparação da primeira vez já foi feita
+    pub done: bool,
     pub light: bool,
     pub icon: u8,
     pub clock: u8,
@@ -83,7 +88,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { light: false, icon: 0, clock: 0, shape: 0, accent: 0, tiles: 0, menu: 0, wall_lock: 0, wall_home: 0, face: 0, size: 1, place: 0, battery: 0, percent: true, hour: 0, bar_wifi: true, era: true, notices: true, tint: false, labels: true, vibrate: true, sounds: 0b1011, mode: 0, panel: panel::default(), qs_sliders: 0, qs_shape: 0, qs_names: true, qs_up: false, code: 0, taps: 0, shuffle: false, hide: true, keys: 0, gesture: 0, sleep: 2, lock: 0, plane: 0, widgets: vec![], bright: 0.7, volume: 8, slots: [5, 6, 10, 9], pin: None }
+        Self { lang: 0, zone: 0, done: false, light: false, icon: 0, clock: 0, shape: 0, accent: 0, tiles: 0, menu: 0, wall_lock: 0, wall_home: 0, face: 0, size: 1, place: 0, battery: 0, percent: true, hour: 0, bar_wifi: true, era: true, notices: true, tint: false, labels: true, vibrate: true, sounds: 0b1011, mode: 0, panel: panel::default(), qs_sliders: 0, qs_shape: 0, qs_names: true, qs_up: false, code: 0, taps: 0, shuffle: false, hide: true, keys: 0, gesture: 0, sleep: 2, lock: 0, plane: 0, widgets: vec![], bright: 0.7, volume: 8, slots: [5, 6, 10, 9], pin: None }
     }
 }
 
@@ -152,8 +157,13 @@ impl Settings {
 
     fn parse(t: &str) -> Self {
         let mut s = Self::default();
+        // Quem já tinha definições não precisa da preparação
+        s.done = t.contains("claro=");
         for (k, v) in t.lines().filter_map(|l| l.split_once('=')) {
             match k {
+                "idioma" => s.lang = upto(v, lang::NAMES.len() as u8, 0),
+                "fuso" => s.zone = upto(v, lang::ZONES.len() as u8, 0),
+                "preparado" => s.done = v == "1",
                 "claro" => s.light = v == "1",
                 "icones" => s.icon = v.parse().unwrap_or(0),
                 "relogio" => s.clock = v.parse().unwrap_or(0),
@@ -230,6 +240,7 @@ impl Settings {
             self.code, self.taps, self.shuffle as u8, self.gesture, self.hide as u8, self.keys, self.era as u8, self.volume, self.sounds,
             panel::text(&self.panel), self.qs_sliders, self.qs_shape, self.qs_names as u8, self.qs_up as u8
         );
+        t += &format!("idioma={}\nfuso={}\npreparado={}\n", self.lang, self.zone, self.done as u8);
         if let Some(p) = &self.pin {
             t += &format!("pin={p}\n");
         }
@@ -276,6 +287,11 @@ enum Step {
     Gesture,
     Sound,
     Hardware,
+    Region,
+    /// Página da preparação, entre a lua que recebe e o gatinho do fim
+    Welcome,
+    Setup(u8),
+    Party,
     Panel,
     /// Confirma o código actual antes de o trocar por outra forma ou tirar
     Check(Option<u8>),
@@ -290,24 +306,86 @@ pub struct App {
     editor: panel::Editor,
     /// A lanterna está acesa, para a página do hardware
     pub lamp: bool,
+    /// Rede em uso, para a preparação
+    pub network: Option<String>,
+    /// Página da preparação a que se volta depois de pôr o código
+    guide: Option<u8>,
     /// Onde pôr o fundo: 0 os dois, 1 bloqueio, 2 início
     target: u8,
     /// Toques seguidos no cartão do LunarOS
     knocks: u8,
     cat: Option<Cat>,
+    welcome: Option<story::Welcome>,
+    party: Option<story::Party>,
 }
 
 impl App {
     pub fn open(&mut self) {
-        self.step = Step::None;
+        (self.step, self.guide, self.welcome, self.party) = (Step::None, None, None, None);
+    }
+
+    /// Primeiro arranque: começa pela lua.
+    pub fn welcome(&mut self) {
+        self.guide(0);
+        self.welcome = Some(story::Welcome::new());
+        self.go(Step::Welcome);
+    }
+
+    /// A lua do logótipo ainda está no ecrã.
+    pub fn hold(&mut self) {
+        if let Some(w) = &mut self.welcome {
+            w.hold();
+        }
+    }
+
+    /// O gatinho do fim está no ecrã?
+    pub fn party(&self) -> bool {
+        self.step == Step::Party
+    }
+
+    /// Já pediu para puxar a barra?
+    pub fn teaching(&self) -> bool {
+        self.party() && self.party.as_ref().is_some_and(|p| p.teaching())
+    }
+
+    /// Passa à página seguinte quando a história acaba; devolve se há
+    /// página nova, e se a festa acabou por falta de resposta.
+    pub fn advance(&mut self) -> (bool, bool) {
+        let turned = self.step == Step::Welcome && self.welcome.as_ref().is_none_or(|w| w.over());
+        if turned {
+            self.welcome = None;
+            self.guide(0);
+        }
+        (turned, self.party() && self.party.as_ref().is_none_or(|p| p.over()))
+    }
+
+    /// Abre a preparação numa página.
+    pub fn guide(&mut self, page: u8) {
+        self.guide = Some(page);
+        self.go(Step::Setup(page));
+    }
+
+    pub fn guiding(&self) -> bool {
+        self.guide.is_some()
+    }
+
+    #[cfg(test)]
+    fn page(&self) -> Option<u8> {
+        if let Step::Setup(p) = self.step { Some(p) } else { None }
+    }
+
+    /// Para onde se vai depois de mexer no código.
+    fn code_page(&self) -> Step {
+        self.guide.map_or(Step::Code, Step::Setup)
     }
 
     /// De quanto em quanto tempo a página se redesenha sozinha.
     pub fn refresh(&self) -> Option<Duration> {
         match self.step {
             Step::About | Step::Hardware => Some(Duration::from_secs(1)),
+            Step::Setup(1) => Some(Duration::from_secs(10)),
             Step::Battery => Some(Duration::from_secs(2)),
-            Step::Cat => Some(Duration::from_millis(33)),
+            Step::Cat | Step::Welcome | Step::Party => Some(Duration::from_millis(33)),
             _ => None,
         }
     }
@@ -365,6 +443,9 @@ impl App {
                 return false;
             }
             Act::Pet => {
+                if let Some(p) = &mut self.party {
+                    p.pet();
+                }
                 if let Some(c) = &mut self.cat {
                     c.pet();
                 }
@@ -389,12 +470,46 @@ impl App {
             Act::Sound(i) => s.sounds ^= 1 << i,
             Act::Labels => s.labels = !s.labels,
             Act::Percent => s.percent = !s.percent,
+            Act::RegionPage => self.go(Step::Region),
+            Act::Lang(i) => {
+                s.lang = i;
+                if !s.done {
+                    s.zone = lang::likely_zone(i);
+                }
+            }
+            Act::Zone(i) => s.zone = i,
+            Act::Setup => self.welcome(),
+            Act::Next => match self.step {
+                Step::Welcome => {
+                    if let Some(w) = &mut self.welcome {
+                        w.leave();
+                    }
+                    return false;
+                }
+                Step::Setup(p) if p + 1 < setup::PAGES => self.guide(p + 1),
+                _ => {
+                    s.done = true;
+                    self.open();
+                    self.party = Some(story::Party::new());
+                    self.go(Step::Party);
+                }
+            },
+            Act::Back if matches!(self.step, Step::Welcome | Step::Party) => return false,
+            Act::Back if matches!(self.step, Step::Setup(_)) => match self.step {
+                Step::Setup(p @ 1..) => self.guide(p - 1),
+                // Da primeira vez não há para onde voltar
+                _ if s.done => {
+                    self.guide = None;
+                    self.go(Step::Region);
+                }
+                _ => return false,
+            },
             Act::Back => self.go(match self.step {
-                Step::Look | Step::Battery | Step::Safe | Step::Sound | Step::Hardware | Step::About => Step::None,
+                Step::Look | Step::Battery | Step::Safe | Step::Sound | Step::Hardware | Step::Region | Step::About => Step::None,
                 Step::Cat => Step::About,
                 Step::Wall | Step::Face | Step::Colors | Step::Icons | Step::Bar | Step::Panel => Step::Look,
                 Step::Code | Step::Gesture => Step::Safe,
-                _ => Step::Code,
+                _ => self.code_page(),
             }),
             Act::CodePage => self.go(Step::Code),
             Act::GesturePage => self.go(Step::Gesture),
@@ -466,7 +581,7 @@ impl App {
                     return false;
                 }
                 s.pin = None;
-                self.go(Step::Code);
+                self.go(self.code_page());
                 true
             }
             Step::New => {
@@ -481,7 +596,7 @@ impl App {
             Step::Repeat(_) => {
                 (s.code, s.taps) = (self.pad.kind, code.len() as u8);
                 s.pin = Some(crate::pin::hash(&code));
-                self.go(Step::Code);
+                self.go(self.code_page());
                 true
             }
             _ => false,
@@ -577,6 +692,20 @@ impl App {
             Step::Code => return Self::draw_code(v, s),
             Step::Gesture => return Self::draw_gesture(v, s),
             Step::Panel => return self.editor.draw(v, s),
+            Step::Welcome => {
+                if let Some(w) = &self.welcome {
+                    w.draw(v);
+                }
+                return;
+            }
+            Step::Party => {
+                if let Some(p) = &self.party {
+                    p.draw(v);
+                }
+                return;
+            }
+            Step::Setup(p) => return setup::draw(v, p, s, self.network.as_deref()),
+            Step::Region => return Self::draw_region(v, s),
             Step::Hardware => return hardware::draw(v, self.lamp),
             Step::Sound => return Self::draw_sound(v, s),
             Step::About => return about::draw(v),
@@ -599,6 +728,7 @@ impl App {
     fn draw_main(v: &mut View, s: &Settings, power: Option<(u8, bool)>) {
         title(v, "Definições");
         let pin = if s.pin.is_some() { KINDS[s.code as usize].0 } else { "Sem código" };
+        let region = format!("{} · {}", lang::NAMES[s.lang as usize], lang::ZONES[s.zone as usize].0);
         let rows = [
             ("Wi-Fi", "Redes e palavras-passe", "M2.5 9a14 14 0 0 1 19 0M5.8 12.6a9 9 0 0 1 12.4 0M9 16a4.5 4.5 0 0 1 6 0M12 19.4v.1", Act::Wifi),
             ("Bluetooth", "Aparelhos por perto", "M7 7.5l10 9L12 21V3l5 4.5-10 9", Act::Bluetooth),
@@ -606,21 +736,33 @@ impl App {
             ("Bateria", hw::state(power).0, "M4 7.5h13a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2zM22 11v2M5.5 11v2M9 11v2", Act::BatteryPage),
             ("Ecrã e bloqueio", pin, "M6 11h12v9H6zM8.5 11V7.5a3.5 3.5 0 0 1 7 0V11", Act::SafePage),
             ("Som e vibração", "Sons do sistema e das teclas", "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11", Act::SoundPage),
+            ("Idioma e hora", &region, "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c3 2.500 4 5.500 4 9s-1 6.500-4 9c-3-2.500-4-5.500-4-9s1-6.500 4-9z", Act::RegionPage),
             ("Hardware", "Experimentar cada peça", "M7 7h10v10H7zM10 10h4v4h-4zM9.500 3v4M14.500 3v4M9.500 17v4M14.500 17v4M3 9.500h4M3 14.500h4M17 9.500h4M17 14.500h4", Act::HardwarePage),
             ("Sobre", "Sistema e aparelho", "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5.5M12 7.6v.1", Act::AboutPage),
         ];
-        let mut y = 118.0;
+        let mut y = 114.0;
         for (name, about, icon, act) in rows {
-            card(v, y, 70.0);
-            v.c.icon(icon, 34.0, y + 23.0, 24.0, FG);
-            v.c.text(name, 74.0, y + 25.0, 0.0, 16.0, SemiBold, 0.0, FG);
-            v.c.text(about, 74.0, y + 47.0, 0.0, 13.0, Regular, 0.0, MUTED);
-            v.c.icon("M9 5l7 7-7 7", 336.0, y + 25.0, 20.0, MUTED);
-            v.zone([16.0, y, 358.0, 70.0], act);
-            y += 78.0;
+            card(v, y, 63.0);
+            v.c.icon(icon, 34.0, y + 19.5, 24.0, FG);
+            v.c.text(name, 74.0, y + 21.5, 0.0, 16.0, SemiBold, 0.0, FG);
+            v.c.text(about, 74.0, y + 43.0, 0.0, 13.0, Regular, 0.0, MUTED);
+            v.c.icon("M9 5l7 7-7 7", 336.0, y + 21.5, 20.0, MUTED);
+            v.zone([16.0, y, 358.0, 63.0], act);
+            y += 70.0;
         }
         let space = if storage() { free("/data") } else { "Sem armazenamento: nada fica guardado".into() };
-        v.c.text(&space, 195.0, y + 6.0, 0.5, 13.0, Regular, 0.0, MUTED);
+        v.c.text(&space, 195.0, y + 9.0, 0.5, 13.0, Regular, 0.0, MUTED);
+    }
+
+    fn draw_region(v: &mut View, s: &Settings) {
+        v.back("Idioma e hora");
+        setup::languages(v, 116.0, 48.0, s);
+        v.c.text("Fuso horário", 24.0, 282.0, 0.0, 14.0, SemiBold, 0.0, MUTED);
+        setup::zones(v, 298.0, 40.0, s);
+        card(v, 706.0, 52.0);
+        v.c.text("Repetir a preparação", 34.0, 732.0, 0.0, 15.0, SemiBold, 0.0, FG);
+        v.c.icon("M9 5l7 7-7 7", 336.0, 722.0, 20.0, MUTED);
+        v.zone([16.0, 706.0, 358.0, 54.0], Act::Setup);
     }
 
     fn draw_sound(v: &mut View, s: &Settings) {
@@ -655,7 +797,7 @@ impl App {
 }
 
 /// Marca de escolhido, à direita de uma linha.
-fn mark(v: &mut View, cy: f32, on: bool) {
+pub fn mark(v: &mut View, cy: f32, on: bool) {
     v.c.rect(330.0, cy - 11.0, 22.0, 22.0, 11.0, if on { theme::accent() } else { 0x3a3b44 });
     if on {
         v.c.icon("M5 12.5l5 5L19 7.5", 333.0, cy - 8.0, 16.0, BG);
@@ -696,8 +838,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn preparacao() {
+        // Quem já usava o sistema não volta a passar pela preparação
+        assert!(!Settings::parse("").done);
+        assert!(Settings::parse("claro=0\n").done);
+        assert!(!Settings::parse(&Settings::default().text()).done);
+        let (mut a, mut s) = (App::default(), Settings::default());
+        a.guide(0);
+        a.act(Act::Back, &mut s);
+        assert_eq!(a.page(), Some(0));
+        a.act(Act::Lang(1), &mut s);
+        assert_eq!(lang::ZONES[s.zone as usize].0, "São Paulo");
+        (0..setup::PAGES - 1).for_each(|_| { a.act(Act::Next, &mut s); });
+        a.act(Act::Back, &mut s);
+        // Um código a meio volta à preparação, e não às definições
+        a.act(Act::PinSet(0), &mut s);
+        assert_eq!(a.page(), None);
+        a.act(Act::Back, &mut s);
+        assert_eq!(a.page(), Some(4));
+        a.act(Act::Next, &mut s);
+        assert!(!s.done);
+        a.act(Act::Next, &mut s);
+        assert!(s.done && a.party() && !a.guiding() && !a.teaching());
+    }
+
+    #[test]
     fn guarda_e_le() {
-        let s = Settings { light: true, icon: 3, clock: 5, shape: 1, accent: 8, tiles: 2, menu: 1, wall_lock: 7, wall_home: 2, face: 4, size: 0, place: 2, battery: 2, percent: false, hour: 2, bar_wifi: false, era: false, notices: false, tint: true, labels: false, vibrate: false, sounds: 0b0100, mode: 2, panel: vec![(8, false), (4, true)], qs_sliders: 2, qs_shape: 1, qs_names: false, qs_up: true, code: 3, taps: 7, shuffle: true, hide: false, keys: 2, gesture: 7, sleep: 4, lock: 3, plane: 5, widgets: vec![3, 0], bright: 0.25, volume: 3, slots: [9, 8, 2, 11], pin: Some("aa:bb".into()) };
+        let s = Settings { lang: 2, zone: 4, done: true, light: true, icon: 3, clock: 5, shape: 1, accent: 8, tiles: 2, menu: 1, wall_lock: 7, wall_home: 2, face: 4, size: 0, place: 2, battery: 2, percent: false, hour: 2, bar_wifi: false, era: false, notices: false, tint: true, labels: false, vibrate: false, sounds: 0b0100, mode: 2, panel: vec![(8, false), (4, true)], qs_sliders: 2, qs_shape: 1, qs_names: false, qs_up: true, code: 3, taps: 7, shuffle: true, hide: false, keys: 2, gesture: 7, sleep: 4, lock: 3, plane: 5, widgets: vec![3, 0], bright: 0.25, volume: 3, slots: [9, 8, 2, 11], pin: Some("aa:bb".into()) };
         assert_eq!(Settings::parse(&s.text()), s);
         assert_eq!(Settings::parse("lixo\nforma=x\natalhos=1,2\natalhos=99,1,2,3\n"), Settings::default());
     }

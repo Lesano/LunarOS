@@ -26,4 +26,4 @@ exec "$HOST/usr/bin/qemu-system-aarch64" -L "$HOST/usr/share/qemu" -L "$HOST/usr
   "${VIEW[@]}" "${DISK[@]}" -serial mon:stdio \
   -device "virtio-gpu-pci,$SIZE" -device virtio-tablet-pci -device virtio-keyboard-pci \
   -kernel "$KOUT/arch/arm64/boot/Image" -initrd "$LUNAR/build/initramfs.cpio.gz" \
-  -append "console=ttyAMA0 loglevel=4 panic=5 lunar.wifi=demo ${LUNAR_CMDLINE:-}" -no-reboot "$@"
+  -append "console=ttyAMA0 loglevel=4 panic=5 lunar.wifi=demo lunar.setup=${LUNAR_SETUP:-auto} ${LUNAR_CMDLINE:-}" -no-reboot "$@"

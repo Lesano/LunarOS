@@ -60,7 +60,7 @@ pub fn chips(v: &mut View, y: f32, names: &[&str], now: u8, act: fn(u8) -> Act) 
     }
 }
 
-fn swatches(v: &mut View, y: f32, name: &str, now: u8, act: fn(u8) -> Act) {
+pub fn swatches(v: &mut View, y: f32, name: &str, now: u8, act: fn(u8) -> Act) {
     card(v, y, 96.0);
     v.c.text(name, 34.0, y + 25.0, 0.0, 16.0, SemiBold, 0.0, FG);
     for i in 0..theme::COLORS.len() {
@@ -86,14 +86,14 @@ pub fn main(v: &mut View, s: &Settings) {
     let walls = if s.wall_lock == s.wall_home {
         wall::ALL[s.wall_home as usize].0.to_string()
     } else {
-        format!("{} e {}", wall::ALL[s.wall_lock as usize].0, wall::ALL[s.wall_home as usize].0)
+        format!("{} · {}", wall::ALL[s.wall_lock as usize].0, wall::ALL[s.wall_home as usize].0)
     };
     let rows = [
         ("Fundo de ecrã", walls, Act::WallPage),
         ("Relógio do bloqueio", face::STYLES[s.face as usize].into(), Act::FacePage),
         ("Cores", "Destaque, ícones, relógio".into(), Act::ColorPage),
         ("Ícones e menu", "Forma e transparência".into(), Act::IconPage),
-        ("Barra de estado", format!("Bateria: {}", battery::STYLES[s.battery as usize].to_lowercase()), Act::BarPage),
+        ("Barra de estado", format!("Bateria · {}", battery::STYLES[s.battery as usize]), Act::BarPage),
         ("Definições rápidas", "Botões, barras e forma".into(), Act::PanelPage),
     ];
     for (name, about, act) in rows {

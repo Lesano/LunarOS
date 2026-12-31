@@ -19,6 +19,10 @@ Todas tiradas do próprio telemóvel.
 **Início, apps, multitarefa e Terminal**
 ![Início, lista de apps, multitarefa e htop no Terminal](docs/sistema.png)
 
+**Primeiro arranque: a lua que cumprimenta, o idioma e o gatinho que mostra o menu**
+
+![A lua a piscar um olho, a página do idioma e da hora, o gatinho com confetes e a explicação do menu](docs/primeiro-arranque.png)
+
 **Definições rápidas, formas de desbloquear e menu de desligar**
 ![Definições rápidas, a página que as arruma, as treze formas de desbloquear e o menu de desligar](docs/painel.png)
 
@@ -33,6 +37,8 @@ Todas tiradas do próprio telemóvel.
 - Sons do sistema: cada forma de desbloquear tem o seu, e há carregador, teclas e volume; modos som, vibração e silêncio. O volume tem um limite baixo, porque falta a proteção do altifalante
 - Widgets no início e gesto de voltar nos lados do ecrã
 - Wi-Fi com WPA2 (testado em 2,4 e 5 GHz, com preferência pelos 5), endereço e hora automáticos; cada rede tem as suas informações, endereço à mão e "esquecer"
+- Português de Portugal, português do Brasil e inglês, com 20 fusos horários; os textos estão todos em `ui/src/textos.txt`
+- Preparação da primeira vez: idioma, hora, Wi-Fi, aspeto, código e gestos
 - Página Hardware: o estado de cada peça, com testes do altifalante, da vibração e da lanterna
 - Bluetooth: teclados, ratos e comandos (só o teclado foi testado com um aparelho verdadeiro), com esquemas português, brasileiro e americano
 - Suspensão com o ecrã apagado e sem cabo
@@ -43,7 +49,7 @@ Todas tiradas do próprio telemóvel.
 
 ## O que ainda não funciona
 
-- Música, microfone, auscultadores, câmara, leitor de impressões digitais, som por Bluetooth, chamadas, mensagens e dados móveis
+- Música, microfone, auscultadores USB-C, câmara, leitor de impressões digitais, som por Bluetooth, chamadas, mensagens e dados móveis
 - Carga rápida
 - O código protege só o ecrã: quem ligar um cabo USB tem acesso total ao sistema. Os dados e as palavras-passe do Wi-Fi não estão cifrados
 

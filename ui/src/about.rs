@@ -82,7 +82,7 @@ pub fn draw(v: &mut View) {
         for (i, (name, value)) in rows.iter().enumerate() {
             let mid = y + 3.0 + ROW * (i as f32 + 0.5);
             v.c.text(name, 34.0, mid, 0.0, 14.0, Regular, 0.0, MUTED);
-            v.c.text(&short(value, 30), 356.0, mid, 1.0, 14.0, SemiBold, 0.0, FG);
+            v.c.text(&short(&crate::lang::tr(value), 30), 356.0, mid, 1.0, 14.0, SemiBold, 0.0, FG);
         }
         y += h + 10.0;
     }

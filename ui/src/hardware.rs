@@ -4,7 +4,6 @@ use crate::apps::{Act, View};
 use crate::draw::Weight::*;
 use crate::{short, theme, BG, FG, MUTED, SURFACE};
 use std::fs;
-use std::os::fd::AsRawFd;
 
 /// O que se pode experimentar com um toque.
 pub const SPEAKER: u8 = 0;
@@ -20,13 +19,6 @@ fn input(part: &str) -> Option<String> {
     fs::read_dir("/sys/class/input").ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).find(|n| {
         n.starts_with("event") && read(&format!("/sys/class/input/{n}/device/name")).is_some_and(|t| t.contains(part))
     })
-}
-
-/// Interruptores ligados num dispositivo (EVIOCGSW), um por bit.
-fn switches(part: &str) -> Option<u64> {
-    let f = fs::File::open(format!("/dev/input/{}", input(part)?)).ok()?;
-    let mut bits = 0u64;
-    (unsafe { libc::ioctl(f.as_raw_fd(), 0x8008_451bu32 as _, &mut bits) } >= 0).then_some(bits)
 }
 
 fn running(name: &str) -> bool {
@@ -59,12 +51,10 @@ fn rows(lamp: bool) -> Vec<Row> {
         row("Wi-Fi", there("/sys/class/net/wlan0", "WCN3990 · 2,4 e 5 GHz")),
         row("Bluetooth", there("/sys/class/bluetooth", "WCN3990")),
         row("Bateria", heat.map(|t| format!("{:.1} °C", t / 10.0).replace('.', ","))),
-        row("Sensor magnético", switches("Hall").map(|b| if b != 0 { "Íman por perto" } else { "Sem íman" }.into())),
-        row("Tomada de auscultadores", switches("Headset").map(|b| if b != 0 { "Algo ligado, ainda sem som" } else { "Vazia" }.into())),
     ]
 }
 
-const SOON: [&str; 6] = ["Impressão digital", "Câmaras", "Microfone", "Rede móvel", "GPS", "Rotação e proximidade"];
+const SOON: [&str; 7] = ["Impressão digital", "Câmaras", "Microfone", "Auscultadores USB-C", "Rede móvel", "GPS", "Rotação e proximidade"];
 
 pub fn draw(v: &mut View, lamp: bool) {
     v.back("Hardware");
@@ -84,7 +74,7 @@ pub fn draw(v: &mut View, lamp: bool) {
                 v.c.text(state, 291.0, mid, 0.5, 12.5, SemiBold, 0.0, if on { BG } else { FG });
                 v.zone([16.0, mid - ROW / 2.0, 358.0, ROW], Act::Try(t));
             }
-            None => v.c.text(&short(state, 27), 356.0, mid, 1.0, 13.0, Regular, 0.0, MUTED),
+            None => v.c.text(&short(&crate::lang::tr(state), 27), 356.0, mid, 1.0, 13.0, Regular, 0.0, MUTED),
         }
     }
     y += rows.len() as f32 * ROW + 30.0;

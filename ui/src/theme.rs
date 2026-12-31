@@ -57,6 +57,7 @@ const SWAP: [(u32, u32); 22] = [
 ];
 
 pub fn set(s: &crate::settings::Settings) {
+    crate::lang::set(s.lang, s.zone);
     WALL.store(s.wall_home as u32, Relaxed);
     TILE.store(s.tiles as u32, Relaxed);
     MENU.store(s.menu as u32, Relaxed);

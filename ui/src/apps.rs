@@ -55,6 +55,12 @@ pub enum Act {
     Vibrate,
     SoundPage,
     HardwarePage,
+    // Idioma, hora e preparação
+    RegionPage,
+    Lang(u8),
+    Zone(u8),
+    Setup,
+    Next,
     /// Experimentar uma peça: lugar em hardware
     Try(u8),
     /// Som, vibração ou silêncio
@@ -133,7 +139,7 @@ impl View<'_, '_> {
         let wide = |c: char| if c.is_ascii_digit() { size * 0.63 } else { size * 0.3 };
         let mut x = 195.0 - t.chars().map(wide).sum::<f32>() / 2.0;
         for c in t.chars() {
-            self.c.text(&c.to_string(), x + wide(c) / 2.0, cy, 0.5, size, w, 0.0, hex);
+            self.c.raw(&c.to_string(), x + wide(c) / 2.0, cy, 0.5, size, w, 0.0, hex);
             x += wide(c);
         }
     }
@@ -491,7 +497,7 @@ impl Notes {
                 if y > bottom - 16.0 {
                     break;
                 }
-                v.c.text(&e.text[a..b], TEXT_X, y, 0.0, SIZE, Regular, 0.0, FG);
+                v.c.raw(&e.text[a..b], TEXT_X, y, 0.0, SIZE, Regular, 0.0, FG);
                 if e.line(&lines) == i {
                     let x = TEXT_X + e.text[a..e.at].chars().map(&measure).sum::<f32>();
                     v.c.rect(x, y - 11.0, 2.0, 22.0, 1.0, crate::theme::color(4));
@@ -512,8 +518,8 @@ impl Notes {
             let y = 128.0 + i as f32 * 78.0;
             v.c.rect(16.0, y, 358.0, 70.0, 22.0, SURFACE);
             let mut lines = t.lines().filter(|l| !l.trim().is_empty());
-            v.c.text(&crate::short(lines.next().unwrap_or(""), 34), 34.0, y + 25.0, 0.0, 16.0, SemiBold, 0.0, FG);
-            v.c.text(&crate::short(lines.next().unwrap_or("Sem mais texto"), 44), 34.0, y + 48.0, 0.0, 13.0, Regular, 0.0, MUTED);
+            v.c.raw(&crate::short(lines.next().unwrap_or(""), 34), 34.0, y + 25.0, 0.0, 16.0, SemiBold, 0.0, FG);
+            v.c.raw(&crate::short(lines.next().unwrap_or(&crate::lang::tr("Sem mais texto")), 44), 34.0, y + 48.0, 0.0, 13.0, Regular, 0.0, MUTED);
             v.zone([16.0, y, 358.0, 74.0], Act::Open(i));
         }
     }
@@ -640,7 +646,7 @@ impl Calendar {
             1 => "amanhã".into(),
             _ => {
                 let (_, m, d) = date(*d);
-                format!("{d} de {}", MONTHS[m as usize - 1].to_lowercase())
+                crate::lang::day(d, &MONTHS[m as usize - 1].to_lowercase())
             }
         };
         Some((v.first()?.clone(), when))
@@ -685,7 +691,7 @@ impl Calendar {
 
     pub fn draw(&mut self, v: &mut View) {
         let (_, m, d) = date(self.day);
-        let chosen = format!("{d} de {}", MONTHS[m as usize - 1].to_lowercase());
+        let chosen = crate::lang::day(d, &MONTHS[m as usize - 1].to_lowercase());
         if let Some(e) = &self.adding {
             v.back(&chosen);
             v.c.rect(16.0, 164.0, 358.0, 56.0, 18.0, SURFACE);
@@ -695,7 +701,7 @@ impl Calendar {
             let skip = (w - 318.0).max(0.0);
             let mut cut = 0.0;
             let shown: String = e.text.chars().skip_while(|c| { let s = cut < skip; if s { cut += end(*c); } s }).collect();
-            v.c.text(&shown, 34.0, 192.0, 0.0, SIZE, Regular, 0.0, FG);
+            v.c.raw(&shown, 34.0, 192.0, 0.0, SIZE, Regular, 0.0, FG);
             v.c.rect(35.0 + w - cut, 181.0, 2.0, 22.0, 1.0, crate::theme::color(4));
             if e.text.is_empty() {
                 v.c.text("10:00 Reunião", 42.0, 192.0, 0.0, SIZE, Regular, 0.0, GRIP);
@@ -715,8 +721,8 @@ impl Calendar {
         // 1970-01-01 foi quinta; as semanas começam à segunda
         let lead = (first + 3).rem_euclid(7);
         let col = |i: i64| 45.0 + i as f32 * 50.0;
-        for (i, t) in ["S", "T", "Q", "Q", "S", "S", "D"].iter().enumerate() {
-            v.c.text(t, col(i as i64), 154.0, 0.5, 13.0, Regular, 0.0, MUTED);
+        for (i, t) in crate::lang::initials().iter().enumerate() {
+            v.c.raw(t, col(i as i64), 154.0, 0.5, 13.0, Regular, 0.0, MUTED);
         }
         let now = today();
         for i in 0..count {
@@ -747,7 +753,7 @@ impl Calendar {
         }
         for (i, t) in list.iter().enumerate().take(((v.h - 50.0 - y) / 56.0) as usize) {
             v.c.rect(16.0, y, 358.0, 48.0, 16.0, SURFACE);
-            v.c.text(&crate::short(t, 34), 34.0, y + 24.0, 0.0, 15.0, Regular, 0.0, FG);
+            v.c.raw(&crate::short(t, 34), 34.0, y + 24.0, 0.0, 15.0, Regular, 0.0, FG);
             v.c.icon("M7 7l10 10M17 7L7 17", 338.0, y + 14.0, 20.0, MUTED);
             v.zone([326.0, y, 64.0, 48.0], Act::Open(i));
             y += 56.0;

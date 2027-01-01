@@ -199,7 +199,7 @@ pub fn walls(v: &mut View, s: &Settings, target: u8) {
     chips(v, 134.0, &["Os dois", "Bloqueio", "Início"], target, Act::Target);
     let w = 82.0;
     let h = w / 390.0 * v.h;
-    for (i, (name, _)) in wall::ALL.iter().enumerate() {
+    for (i, (name, _)) in wall::ALL.iter().take(wall::DRAWN).enumerate() {
         let x = 16.0 + (i % 4) as f32 * 92.0;
         let y = 200.0 + (i / 4) as f32 * (h + 42.0);
         let mut m = v.c.sub(w, h);
@@ -219,6 +219,8 @@ pub fn walls(v: &mut View, s: &Settings, target: u8) {
         v.c.text(name, x + w / 2.0, y + h + 17.0, 0.5, 13.0, SemiBold, 0.0, if on { FG } else { MUTED });
         v.zone([x - 5.0, y - 5.0, w + 10.0, h + 34.0], Act::Wall(id));
     }
+    let y = 200.0 + 2.0 * (h + 42.0) + 6.0;
+    v.button(16.0, y, 358.0, "Escolher da Galeria", s.wall_lock.max(s.wall_home) >= wall::PHOTO_LOCK, Act::Photos);
 }
 
 /// O bloqueio em ponto pequeno, ao meio.
@@ -245,6 +247,24 @@ pub fn faces(v: &mut View, s: &Settings) {
     chips(v, y + 56.0, &face::PLACES, s.place, Act::Place);
     y += 112.0;
     swatches(v, y, "Cor do relógio", s.clock, Act::Clock);
+}
+
+pub fn home_faces(v: &mut View, s: &Settings) {
+    v.back("Relógio do início");
+    let w = 150.0;
+    let h = w / 390.0 * v.h;
+    let mut m = v.c.sub(w, h);
+    crate::home::mini(&mut m, s, 0, &crate::clock(), v.h);
+    v.c.image(&m.pm, 195.0 - w / 2.0, 118.0, w, h, 20.0);
+    v.c.outline(195.0 - w / 2.0, 118.0, w, h, 20.0, 1.0, LINE);
+    let mut y = 118.0 + h + 16.0;
+    card(v, y, 66.0);
+    chips(v, y + 14.0, &["Simples", "Igual ao bloqueio"], s.home_face, Act::HomeFace);
+    y += 78.0;
+    card(v, y, 158.0);
+    chips(v, y + 14.0, &face::STYLES[..4], s.home_face.wrapping_sub(2), |i| Act::HomeFace(i + 2));
+    chips(v, y + 60.0, &face::STYLES[4..8], s.home_face.wrapping_sub(6), |i| Act::HomeFace(i + 6));
+    chips(v, y + 106.0, &face::STYLES[8..], s.home_face.wrapping_sub(10), |i| Act::HomeFace(i + 10));
 }
 
 pub fn colors(v: &mut View, s: &Settings) {
@@ -302,7 +322,20 @@ pub fn launchers(v: &mut View, top: f32, s: &Settings) -> f32 {
 /// Estilo do início, com uma amostra de cada.
 pub fn launcher(v: &mut View, s: &Settings) {
     v.back("Ecrã inicial");
-    let y = launchers(v, 124.0, s) + 28.0;
+    let mut y = launchers(v, 124.0, s) + 24.0;
+    if s.launcher != crate::home::ORBIT {
+        card(v, y, 50.0);
+        v.c.text("Relógio", 34.0, y + 25.0, 0.0, 16.0, SemiBold, 0.0, FG);
+        let now = match s.home_face {
+            0 => "Simples",
+            1 => "Igual ao bloqueio",
+            n => face::STYLES[n as usize - 2],
+        };
+        v.c.text(now, 330.0, y + 25.0, 1.0, 13.0, Regular, 0.0, MUTED);
+        v.c.icon("M9 5l7 7-7 7", 336.0, y + 16.0, 18.0, MUTED);
+        v.zone([16.0, y, 358.0, 50.0], Act::HomeFacePage);
+        y += 60.0;
+    }
     let tips: &[&str] = if s.launcher == crate::home::ORBIT {
         &["Roda com o dedo, com balanço", "Toca na lua para veres todas as apps"]
     } else {

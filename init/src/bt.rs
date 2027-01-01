@@ -21,9 +21,9 @@ const SOCKET: &str = "/run/bt.sock";
 const STATUS: &str = "/run/bt.status";
 pub const LOG: &str = "/run/bt.log";
 /// Ligado ou não, e o endereço deste telemóvel
-const SAVED: &str = "/data/bluetooth";
+const SAVED: &str = "bluetooth";
 /// Chaves e nomes dos aparelhos emparelhados
-const KNOWN: &str = "/data/bluetooth-aparelhos";
+const KNOWN: &str = "bluetooth-aparelhos";
 const FIRMWARE: &str = "/lib/firmware/qca";
 const DRIVER: &str = "/sys/bus/serial/drivers/hci_uart_qca";
 /// Um aparelho que não se ouve há tanto tempo sai da lista
@@ -144,7 +144,7 @@ type Common = Arc<Mutex<Shared>>;
 
 impl Shared {
     fn load(&mut self) {
-        for l in fs::read_to_string(KNOWN).unwrap_or_default().lines() {
+        for l in fs::read_to_string(lunar_vault::path(KNOWN)).unwrap_or_default().lines() {
             let f: Vec<&str> = l.splitn(4, '\t').collect();
             let Some(a) = f.get(1).and_then(|a| Addr::parse(a)) else { continue };
             let e = self.friends.entry(a).or_default();
@@ -171,11 +171,12 @@ impl Shared {
             }
         }
         // Tem as chaves: só o sistema as pode ler
-        let tmp = format!("{KNOWN}.novo");
+        let path = lunar_vault::path(KNOWN);
+        let tmp = format!("{path}.novo");
         let _ = fs::remove_file(&tmp);
         let r = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)
             .and_then(|mut f| f.write_all(t.as_bytes()).and_then(|_| f.sync_all()))
-            .and_then(|_| fs::rename(&tmp, KNOWN));
+            .and_then(|_| fs::rename(&tmp, &path));
         if let Err(e) = r {
             log(format!("{KNOWN}: {e}"));
         }
@@ -390,15 +391,16 @@ impl Radio {
 
     fn save(&self) {
         let a: Vec<String> = self.addr.iter().map(|b| format!("{b:02x}")).collect();
-        let tmp = format!("{SAVED}.novo");
+        let path = lunar_vault::path(SAVED);
+        let tmp = format!("{path}.novo");
         let r = fs::write(&tmp, format!("ligado={}\nendereco={}\n", self.on as u8, a.join(":")));
-        if let Err(e) = r.and_then(|_| fs::rename(&tmp, SAVED)) {
+        if let Err(e) = r.and_then(|_| fs::rename(&tmp, &path)) {
             log(format!("{SAVED}: {e}"));
         }
     }
 
     fn load(&mut self) {
-        let t = fs::read_to_string(SAVED).unwrap_or_default();
+        let t = fs::read_to_string(lunar_vault::path(SAVED)).unwrap_or_default();
         for (k, v) in t.lines().filter_map(|l| l.split_once('=')) {
             match k {
                 "ligado" => self.on = v == "1",
@@ -796,7 +798,8 @@ pub fn run() {
     r.publish();
     let fake = fs::read_to_string("/proc/cmdline").is_ok_and(|c| c.split_whitespace().any(|w| w == "lunar.wifi=demo"));
     if !fake {
-        while !fs::exists(part::DATA_READY).unwrap_or(false) {
+        // As chaves dos aparelhos estão no cofre
+        while !lunar_vault::ready() {
             std::thread::sleep(Duration::from_millis(200));
         }
         r.load();
@@ -844,6 +847,13 @@ pub fn run() {
                         r.save();
                     }
                 }
+                // Sem ligação ao controlador, ligar começa-o do princípio
+                "restart" if r.on => {
+                    r.power(false);
+                    r.mgmt = None;
+                    r.power(true);
+                }
+                "restart" => {}
                 "scan" => {
                     r.scan();
                     due = true;

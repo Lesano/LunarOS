@@ -70,9 +70,10 @@ try:
     check("volume no bloqueio mostra a ilha", one > 5)
     two = rise()
     check("volume sobe", two > one + 1)
-    low = peak(False, hold=1.6)
+    low = peak(False, hold=2.4)
     if low < 0:  # a ilha fechou antes da primeira captura
-        low = peak(False, hold=1.6)
+        low = peak(False, hold=2.4)
+    print(f"      volume: {one:.0f}, {two:.0f}, {low:.0f}")
     check("segurar baixa seguido", 0 <= low < one - 5)
     expect("a ilha recolhe sozinha", lambda a: lock(a) and a(102, 28) == BG)
     swipe(195, 600, 300); expect("desbloqueia", home)

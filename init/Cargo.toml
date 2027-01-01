@@ -6,6 +6,7 @@ license = "GPL-3.0-or-later"
 
 [dependencies]
 lunar-device = { path = "../device" }
+lunar-vault = { path = "../vault" }
 libc = "0.2"
 sha1 = "0.10"
 hmac = "0.12"

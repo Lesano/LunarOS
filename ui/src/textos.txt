@@ -14,6 +14,7 @@ Relógio | Clock
 Terminal | Terminal
 Definições | Settings | Ajustes
 Calculadora | Calculator
+Ficheiros | Files | Arquivos
 Todas as apps | All apps | Todos os apps
 Ainda não disponível | Not available yet
 Precisa da rede móvel, que ainda não funciona | Needs the mobile network, not working yet | Precisa da rede móvel, que ainda não funciona
@@ -88,6 +89,9 @@ Mantém premido um ícone ou o fundo para mudar | Hold an icon or the background
 Bateria | Battery
 Desligar | Power off
 Reiniciar | Restart
+Recovery | Recovery
+Fastboot | Fastboot
+Interface | Interface
 Bloquear | Lock
 Espaço | Storage
 Memória | Memory
@@ -155,6 +159,8 @@ Toca outra vez | Tap again | Toque de novo
 Toca o teu código | Tap your code | Toque o seu código
 Faz o teu desenho | Draw your pattern | Faça o seu desenho
 Escreve o PIN | Enter the PIN | Digite o PIN
+Código para desligar | Code to power off
+Código para reiniciar | Code to restart
 Carrega no botão para ligar | Press the button to turn on | Aperte o botão para ligar
 Bateria fraca | Low battery
 Carregador | Charger
@@ -391,7 +397,6 @@ Esse endereço é o do router | That address is the router's | Esse endereço é
 Esse endereço está reservado | That address is reserved
 Falta o DNS; pode ser o do router | DNS is missing; the router's will do | Falta o DNS; pode ser o do roteador
 Fora do alcance | Out of range
-Guardada | Saved | Salva
 Ao alcance | In range
 Estado | Status
 Sinal | Signal
@@ -553,7 +558,9 @@ Uma lua pequena e a linha a encher | A small moon and a line filling up | Uma lu
 As luzes do norte sobem atrás do nome | Northern lights rise behind the name | As luzes do norte sobem atrás do nome
 baixinho, como a lua | quiet as the moon
 Mexer no bloqueio | Touching the lock screen | Mexer no bloqueio
-Notas leves na Água, nos Raios de luz e nas Cores | Soft notes in Water, Light rays and Colours | Notas leves na Água, nos Raios de luz e nas Cores
+Na Água, nos Raios de luz e nas Cores | In Water, Light rays and Colours | Na Água, nos Raios de luz e nas Cores
+Ao ligar | When powering on
+A lua a nascer, quando o telemóvel arranca | The moon rising, when the phone starts | A lua nascendo, quando o celular inicia
 A funcionar | Working | Funcionando
 
 # Relógios do bloqueio e números por extenso
@@ -598,3 +605,94 @@ Escolhe o ecrã inicial | Choose a home screen | Escolha a tela inicial
 Toca no que gostas mais | Tap the one you like best | Toque no que você mais gosta
 Escolhe o relógio | Choose the clock | Escolha o relógio
 É o que vês com o telemóvel bloqueado | You see it when the phone is locked | É o que você vê com o celular bloqueado
+A abrir… | Opening… | Abrindo…
+A guardar… | Saving… | Salvando…
+Não consegui guardar o código | Could not save the code
+Não consegui abrir os teus dados | Could not open your data | Não consegui abrir seus dados
+
+# Ficheiros
+Documentos | Documents
+Transferências | Downloads | Downloads
+Músicas | Music
+Imagens | Pictures
+Vídeos | Videos
+Vazia | Empty
+1 item | 1 item
+{} itens | {} items
+1 escolhido | 1 selected | 1 selecionado
+{} escolhidos | {} selected | {} selecionados
+Detalhes | Details
+Pasta nova | New folder | Nova pasta
+Pasta vazia | Empty folder
+Mudar o nome | Rename | Renomear
+Lixo | Trash | Lixeira
+O lixo está vazio | The trash is empty | A lixeira está vazia
+Apagar tudo o que está no lixo? | Erase everything in the trash? | Apagar tudo o que está na lixeira?
+Não há forma de recuperar | This can't be undone | Não dá para recuperar
+Apagar de vez | Erase for good
+Recuperar | Restore
+Ler como texto | Read as text
+Copiar | Copy
+Mover | Move
+Enviar para o lixo | Move to trash | Enviar para a lixeira
+Mover para aqui | Move here
+Colar aqui | Paste here
+A copiar | Copying | Copiando
+A esvaziar | Emptying | Esvaziando
+Parado a meio | Stopped | Interrompido
+Não há espaço que chegue | Not enough space | Não há espaço suficiente
+Já lá não está | It's no longer there | Não está mais lá
+Já existe uma coisa com esse nome | That name is already taken | Já existe algo com esse nome
+Não deu para fazer isso | Couldn't do that | Não foi possível fazer isso
+Uma pasta não cabe dentro dela própria | A folder can't go inside itself | Uma pasta não cabe dentro dela mesma
+Isto não é texto | This isn't text | Isto não é texto
+Esse nome não serve | That name won't work
+{} livres | {} free
+
+# Mais botões, widgets e relógio do início
+Reiniciar rede | Restart network
+Rede | Network
+Captura de ecrã | Screenshot | Captura de tela
+Captura | Screenshot
+Brilho máximo | Full brightness
+Máximo | Full
+Vibrar | Vibrate
+Contas | Sums
+Mais | More
+Evento | Event
+Nota | Note
+Apagada | Off
+Toca para mudar | Tap to change | Toque para mudar
+Nenhum aparelho | No device | Nenhum aparelho
+Livre | Free
+A mais recente | The latest
+Vazio | Empty
+Toca para escrever | Tap to write | Toque para escrever
+desde que arrancou | since it started | desde que ligou
+A reiniciar… | Restarting… | Reiniciando…
+Tudo desligado | All off
+Não deu | Failed
+Guardada | Saved | Salva
+Wi-Fi e Bluetooth | Wi-Fi and Bluetooth
+Guarda em Imagens | Saves to Pictures | Salva em Imagens
+Abre o menu | Opens the menu
+Reiniciar Wi-Fi e Bluetooth | Restart Wi-Fi and Bluetooth
+Relógio do início | Home clock
+Igual ao bloqueio | Same as lock | Igual ao bloqueio
+Simples | Simple
+
+# Galeria
+1 fotografia | 1 photo | 1 foto
+{} fotografias | {} photos | {} fotos
+Fotografia | Photo | Foto
+Ainda não há fotografias | No photos yet | Ainda não há fotos
+Liga o telemóvel ao computador e põe-nas em Pictures | Connect the phone to a computer and put them in Pictures | Ligue o celular ao computador e coloque-as em Pictures
+Usar como fundo | Use as wallpaper | Usar como papel de parede
+Mandar para o lixo? | Move to trash? | Mover para a lixeira?
+Já está no fundo | Wallpaper set | Papel de parede definido
+A preparar o fundo… | Preparing wallpaper… | Preparando o papel de parede…
+Não deu para usar esta fotografia | Could not use this photo | Não deu para usar esta foto
+Não deu para abrir esta fotografia | Could not open this photo | Não deu para abrir esta foto
+Escolher da Galeria | Choose from Gallery | Escolher da Galeria
+Ver na Galeria | View in Gallery | Ver na Galeria
+Apagar | Delete

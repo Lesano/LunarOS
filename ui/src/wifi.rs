@@ -75,6 +75,7 @@ fn wrong(v: &[String; 4]) -> &'static str {
 }
 
 /// Página do endereço de uma rede.
+#[derive(Clone)]
 struct Edit {
     by_hand: bool,
     values: [String; 4],
@@ -184,7 +185,16 @@ pub struct Page {
     sure: bool,
     pass: String,
     show: bool,
-    keyboard: Keyboard,
+    pub keyboard: Keyboard,
+}
+
+/// Onde se estava, para desfazer um "voltar" que o dedo só espreitou.
+pub struct Place {
+    asking: Option<String>,
+    info: Option<String>,
+    edit: Option<Edit>,
+    pass: String,
+    show: bool,
 }
 
 impl Default for Page {
@@ -244,6 +254,19 @@ impl Page {
     /// Está na lista de redes, e não a pedir a palavra-passe?
     pub fn top(&self) -> bool {
         self.asking.is_none() && self.info.is_none()
+    }
+
+    /// Quantas páginas para dentro está: lista, rede, endereço.
+    pub fn depth(&self) -> u8 {
+        !self.top() as u8 + self.edit.is_some() as u8
+    }
+
+    pub fn place(&self) -> Place {
+        Place { asking: self.asking.clone(), info: self.info.clone(), edit: self.edit.clone(), pass: self.pass.clone(), show: self.show }
+    }
+
+    pub fn restore(&mut self, p: Place) {
+        (self.asking, self.info, self.edit, self.pass, self.show) = (p.asking, p.info, p.edit, p.pass, p.show);
     }
 
     /// Ao abrir o ecrã, começa sempre pela lista.
@@ -644,8 +667,8 @@ impl Page {
                 if self.status.connected() == Some(&n.ssid) {
                     return self.act(Key::Info(i), time);
                 }
-                // Se a guardada falhou, volta a perguntar
-                let failed = self.status.ssid == n.ssid && self.status.phase == "falhou";
+                // Se a guardada já não serve, volta a perguntar
+                let failed = self.status.ssid == n.ssid && self.status.phase == "falhou" && self.status.note == "Palavra-passe errada";
                 if n.secure && (!n.saved || failed) {
                     self.close();
                     self.asking = Some(n.ssid);

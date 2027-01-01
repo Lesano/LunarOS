@@ -25,6 +25,9 @@ pub enum Act {
     LookPage,
     WallPage,
     FacePage,
+    /// Relógio do ecrã inicial
+    HomeFacePage,
+    HomeFace(u8),
     ColorPage,
     IconPage,
     BarPage,
@@ -74,6 +77,7 @@ pub enum Act {
     PanelPage,
     TilePick(u8),
     TileAdd(u8),
+    TileMore,
     TileSize,
     TileOut,
     TileReset,
@@ -111,6 +115,10 @@ pub enum Act {
     Month(i32),
     Day(i64),
     Key(Key),
+    File(crate::files::Do),
+    Pic(crate::gallery::Pic),
+    /// Abre a Galeria para escolher um fundo
+    Photos,
     // Calculadora
     Calc(char),
 }
@@ -136,7 +144,7 @@ impl View<'_, '_> {
         self.zone([0.0, 60.0, 270.0, 56.0], Act::Back);
     }
 
-    fn button(&mut self, x: f32, y: f32, w: f32, t: &str, main: bool, a: Act) {
+    pub fn button(&mut self, x: f32, y: f32, w: f32, t: &str, main: bool, a: Act) {
         self.c.rect(x, y, w, 52.0, 26.0, if main { crate::theme::accent() } else { 0x24252c });
         self.c.text(t, x + w / 2.0, y + 26.0, 0.5, 16.0, SemiBold, 0.0, if main { BG } else { FG });
         self.zone([x, y, w, 52.0], a);
@@ -307,8 +315,8 @@ pub fn now() -> libc::tm {
 
 // --- Notas -----------------------------------------------------------------
 
-fn folder() -> &'static str {
-    if storage() { "/data/notas" } else { "/run/notas" }
+fn folder() -> String {
+    if storage() { lunar_vault::path("notas") } else { "/run/notas".into() }
 }
 
 /// Junta um acento à letra anterior: "a" e "~" dão "ã".
@@ -327,7 +335,7 @@ pub struct Editor {
 }
 
 impl Editor {
-    fn new(text: String) -> Self {
+    pub fn new(text: String) -> Self {
         Self { at: text.len(), text }
     }
 
@@ -347,7 +355,7 @@ impl Editor {
         }
     }
 
-    fn key(&mut self, k: Key) {
+    pub fn key(&mut self, k: Key) {
         match k {
             Key::Char(c) => self.insert(c),
             Key::Accent('ç') => self.insert('ç'),
@@ -364,7 +372,7 @@ impl Editor {
     }
 
     /// Parte o texto em linhas que cabem em `width`: (início, fim) em bytes.
-    fn wrap(&self, measure: impl Fn(char) -> f32, width: f32) -> Vec<(usize, usize)> {
+    pub fn wrap(&self, measure: impl Fn(char) -> f32, width: f32) -> Vec<(usize, usize)> {
         let mut out = Vec::new();
         let (mut start, mut space, mut x) = (0, None, 0.0);
         for (i, c) in self.text.char_indices() {
@@ -410,6 +418,11 @@ impl Default for Notes {
 }
 
 impl Notes {
+    /// Primeira linha da nota mais recente.
+    pub fn first(&self) -> Option<String> {
+        self.list.iter().find_map(|n| n.1.lines().find(|l| !l.trim().is_empty())).map(|l| l.trim().to_string())
+    }
+
     pub fn load(&mut self) {
         if self.open.is_some() {
             return;
@@ -616,8 +629,8 @@ impl Default for Calendar {
 }
 
 impl Calendar {
-    fn path() -> &'static str {
-        if storage() { "/data/calendario" } else { "/run/calendario" }
+    fn path() -> String {
+        if storage() { lunar_vault::path("calendario") } else { "/run/calendario".into() }
     }
 
     pub fn load(&mut self) {
@@ -640,7 +653,7 @@ impl Calendar {
     fn save(&mut self) {
         self.events.retain(|_, v| !v.is_empty());
         let t: String = self.events.iter().flat_map(|(d, v)| v.iter().map(move |t| format!("{d}\t{t}\n"))).collect();
-        if let Err(e) = write(Self::path(), &t) {
+        if let Err(e) = write(&Self::path(), &t) {
             eprintln!("[ui] calendário: {e}");
         }
     }

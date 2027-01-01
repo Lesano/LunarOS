@@ -9,6 +9,7 @@ use std::fs;
 pub const SPEAKER: u8 = 0;
 pub const BUZZ: u8 = 1;
 pub const LAMP: u8 = 2;
+pub const NET: u8 = 3;
 
 fn read(path: &str) -> Option<String> {
     Some(fs::read_to_string(path).ok()?.trim().to_string())
@@ -90,4 +91,8 @@ pub fn draw(v: &mut View, lamp: bool) {
         let half = *name == "Rede móvel" && running("remoteproc");
         v.c.text(if half { "Rede móvel (a arrancar)" } else { name }, x + 87.5, y + 20.0, 0.5, 12.5, Regular, 0.0, MUTED);
     }
+    y += SOON.len().div_ceil(2) as f32 * 48.0 + 8.0;
+    v.c.rect(16.0, y, 358.0, 48.0, 18.0, 0x24252c);
+    v.c.text("Reiniciar Wi-Fi e Bluetooth", 195.0, y + 24.0, 0.5, 14.5, SemiBold, 0.0, FG);
+    v.zone([16.0, y, 358.0, 48.0], Act::Try(NET));
 }

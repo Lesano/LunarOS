@@ -9,8 +9,10 @@ mod charge;
 mod clock;
 mod finger;
 mod modem;
+mod mtp;
 mod net;
 mod part;
+mod screen;
 mod shell;
 mod sound;
 mod touch;
@@ -18,6 +20,7 @@ mod usb;
 mod wifi;
 mod bt;
 mod hid;
+mod journal;
 mod wpa;
 
 use std::ffi::CString;
@@ -118,7 +121,7 @@ fn setup_shell() {
     }
     let _ = fs::create_dir_all("/etc");
     let _ = std::os::unix::fs::symlink("/run/resolv.conf", "/etc/resolv.conf");
-    let _ = fs::write("/etc/passwd", "root:x:0:0:root:/data/home:/bin/sh\n");
+    let _ = fs::write("/etc/passwd", "root:x:0:0:root:/data/cofre/home:/bin/sh\n");
     let _ = fs::write("/etc/group", "root:x:0:\n");
     let _ = fs::write(
         "/run/shrc",
@@ -152,6 +155,22 @@ fn woken_by_cable() -> bool {
 fn wait_start() {
     while fs::exists(ONLY_CHARGE).unwrap_or(false) {
         std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
+/// Com o sistema acordado, os processadores parados não levam o chip inteiro a
+/// dormir: o ecrã e o USB ficavam sem relógio a meio do trabalho. Ao suspender,
+/// o kernel não olha para este limite e dorme fundo na mesma.
+fn stay_shallow() {
+    let Some(us) = lunar_device::device().get("awake_latency_us") else { return };
+    for n in 0.. {
+        let cpu = format!("/sys/devices/system/cpu/cpu{n}");
+        if !std::path::Path::new(&cpu).exists() {
+            break;
+        }
+        if let Err(e) = std::fs::write(format!("{cpu}/power/pm_qos_resume_latency_us"), us) {
+            eprintln!("[init] sono do cpu{n}: {e}");
+        }
     }
 }
 
@@ -220,7 +239,10 @@ fn main() {
         alpine::setup();
     });
 
+    stay_shallow();
     std::thread::spawn(charge::watch);
+    std::thread::spawn(screen::start);
+    std::thread::spawn(journal::keep);
 
     let mut services = vec![
         Service { name: "interface", path: "/bin/lunar-ui", arg: None, tty: false, pid: 0 },

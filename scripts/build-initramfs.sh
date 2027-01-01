@@ -20,6 +20,15 @@ ALPINE="$LUNAR/third_party/alpine/base.tar.gz"
     echo "file /devices/$(basename "$(dirname "$d")").conf $d 644 0 0"
   done
   echo "file /bin/busybox $BB 755 0 0"
+  # Módulos do kernel, numerados pela ordem em que o init os carrega
+  if [ -n "${MODULES:-}" ]; then
+    echo "dir /modules 755 0 0"
+    n=10
+    for m in $MODULES; do
+      echo "file /modules/$n-$(basename "$m") $KOUT/$m 644 0 0"
+      n=$((n + 1))
+    done
+  fi
   echo "file /alpine.tar.gz $ALPINE 644 0 0"
   echo "file /bin/lunar-ui $R/bin/lunar-ui 755 0 0"
 } > "$LUNAR/build/initramfs.list"

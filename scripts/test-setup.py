@@ -16,7 +16,7 @@ try:
         time.sleep(t); a = shot(f"w{i}")
         if i == 0:
             check("o início não se vê antes da lua", not home(a))
-    check("a lua recebe quem chega", a(195, 330) == FG and a(10, 300) != SHEET)
+    check("a lua recebe quem chega", a(195, 300) == FG and a(10, 300) != SHEET)
     swipe(195, H - 11, H - 300)
     time.sleep(1.2); check("um deslize não passa a lua", shot()(10, 300) != SHEET)
     tap(195, 600); time.sleep(0.25); shot("w5")

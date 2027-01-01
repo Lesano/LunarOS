@@ -20,9 +20,9 @@ pub const STATUS: &str = "/run/wifi.status";
 pub const LOG: &str = "/run/wifi.log";
 const SOCKET: &str = "/run/wifi.sock";
 const DEV: &str = "wlan0";
-const SAVED: &str = "/data/wifi";
+const SAVED: &str = "wifi";
 /// Endereços escolhidos à mão: rede, tabulação, "ip máscara router dns"
-const MANUAL: &str = "/data/wifi.ip";
+const MANUAL: &str = "wifi.ip";
 
 const NLM_REQUEST: u16 = 1;
 const NLM_ACK: u16 = 4;
@@ -51,6 +51,7 @@ const ATTR_REASON: u16 = 54;
 const ATTR_STA_FLAGS2: u16 = 67;
 const ATTR_CONTROL_PORT: u16 = 68;
 const ATTR_PRIVACY: u16 = 70;
+const ATTR_TIMED_OUT: u16 = 65;
 const ATTR_STATUS_CODE: u16 = 72;
 const ATTR_PAIRWISE: u16 = 73;
 const ATTR_GROUP: u16 = 74;
@@ -194,6 +195,11 @@ impl Netlink {
 
 /// Liga a interface de rede (o ath10k só arranca o rádio aqui).
 fn up(name: &str) -> io::Result<()> {
+    flag(name, true)
+}
+
+/// Liga ou desliga a interface de rede.
+fn flag(name: &str, on: bool) -> io::Result<()> {
     let fd = check(unsafe { libc::socket(libc::AF_INET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0) } as isize)?;
     let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
     let mut r: libc::ifreq = unsafe { std::mem::zeroed() };
@@ -202,7 +208,8 @@ fn up(name: &str) -> io::Result<()> {
     }
     unsafe {
         check(libc::ioctl(fd.as_raw_fd(), libc::SIOCGIFFLAGS as _, &mut r) as isize)?;
-        r.ifr_ifru.ifru_flags |= libc::IFF_UP as i16;
+        r.ifr_ifru.ifru_flags &= !(libc::IFF_UP as i16);
+        r.ifr_ifru.ifru_flags |= if on { libc::IFF_UP as i16 } else { 0 };
         check(libc::ioctl(fd.as_raw_fd(), libc::SIOCSIFFLAGS as _, &r) as isize)?;
     }
     Ok(())
@@ -295,6 +302,9 @@ fn pick(mut v: Vec<Network>) -> Vec<Network> {
 }
 
 // --- Ligação ---------------------------------------------------------------
+
+/// Ninguém respondeu, o que é diferente de ser recusado
+const SILENT: &str = "A rede não respondeu";
 
 /// Pacotes EAPOL (acordo de chaves) da interface.
 struct Eapol(OwnedFd, libc::sockaddr_ll);
@@ -409,7 +419,7 @@ impl Shared {
     /// Lê as redes guardadas assim que o espaço de dados estiver pronto.
     fn load(&self) {
         let read = |path| -> Vec<(String, String)> {
-            let t = fs::read_to_string(path).unwrap_or_default();
+            let t = fs::read_to_string(lunar_vault::path(path)).unwrap_or_default();
             t.lines().filter_map(|l| l.split_once('\t')).map(|(s, p)| (s.to_string(), p.to_string())).collect()
         };
         self.update(|s| {
@@ -428,8 +438,9 @@ impl Shared {
             change(s);
             (saved, manual) = (text(&s.saved), text(&s.manual));
         });
-        if fs::read_to_string(crate::part::DATA_READY).is_ok_and(|t| t.trim() == "ok") {
-            for (path, t) in [(SAVED, saved), (MANUAL, manual)] {
+        if lunar_vault::ready() && fs::read_to_string(crate::part::DATA_READY).is_ok_and(|t| t.trim() == "ok") {
+            for (name, t) in [(SAVED, saved), (MANUAL, manual)] {
+                let path = &lunar_vault::path(name);
                 if fs::read_to_string(path).unwrap_or_default() == t {
                     continue;
                 }
@@ -498,6 +509,33 @@ pub fn write_private(path: &str, text: &str) -> io::Result<()> {
     f.write_all(text.as_bytes())?;
     f.sync_all()?;
     fs::rename(tmp, path)
+}
+
+/// Só uma ligação mexe no rádio de cada vez: duas ao mesmo tempo cortam-se uma à
+/// outra, e um pedido cortado a meio pode deixar o rádio sem falar com ninguém.
+static RADIO: Mutex<()> = Mutex::new(());
+
+/// O rádio pede e ninguém responde: começa-o de novo.
+fn restart() {
+    log("reinicia o rádio");
+    if let Err(e) = flag(DEV, false).and_then(|_| {
+        thread::sleep(Duration::from_millis(500));
+        flag(DEV, true)
+    }) {
+        log(format!("rádio: {e}"));
+    }
+}
+
+/// Larga a rede depois de a ligação em curso sair do caminho.
+fn leave(sh: &Arc<Shared>) {
+    let (sh, turn) = (sh.clone(), sh.turn.fetch_add(1, Ordering::SeqCst) + 1);
+    thread::spawn(move || {
+        let _alone = RADIO.lock().unwrap_or_else(|e| e.into_inner());
+        // Entretanto pediu-se outra: é ela que larga esta
+        if sh.current(turn) {
+            disconnect();
+        }
+    });
 }
 
 fn disconnect() {
@@ -572,8 +610,10 @@ fn session(sh: &Arc<Shared>, turn: u32, n: &Network, pass: &str) -> Result<(), S
 
     let limit = Instant::now() + Duration::from_secs(15);
     let (mut joined, mut ready, mut replied, mut keyed) = (false, false, false, hs.is_none());
+    let mut answered = false;
     let mut heard = Instant::now();
-    while sh.current(turn) {
+    // Mesmo que já se queira outra, espera pela resposta ao pedido que saiu
+    while sh.current(turn) || !answered && Instant::now() < limit {
         if ready && heard.elapsed() >= Duration::from_secs(2) {
             heard = Instant::now();
             if let Some((d, speed)) = signal(&nl, index, n.bssid) {
@@ -589,7 +629,7 @@ fn session(sh: &Arc<Shared>, turn: u32, n: &Network, pass: &str) -> Result<(), S
             }
         }
         if !ready && Instant::now() > limit {
-            return Err(if replied { "Palavra-passe errada" } else { "A rede não respondeu" }.into());
+            return Err(if replied { "Palavra-passe errada" } else { SILENT }.into());
         }
         let mut fds = [events.fd.as_raw_fd(), eapol.0.as_raw_fd()].map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
         unsafe { libc::poll(fds.as_mut_ptr(), 2, 300) };
@@ -600,7 +640,11 @@ fn session(sh: &Arc<Shared>, turn: u32, n: &Network, pass: &str) -> Result<(), S
                 }
                 match m[0] {
                     CMD_CONNECT => {
+                        answered = true;
                         let code = find(&m[4..], ATTR_STATUS_CODE).map_or(1, num) & 0xffff;
+                        if find(&m[4..], ATTR_TIMED_OUT).is_some() {
+                            return Err(SILENT.into());
+                        }
                         if code != 0 {
                             log(format!("associação recusada, código {code}"));
                             return Err("A rede recusou a ligação".into());
@@ -712,6 +756,11 @@ fn addresses(sh: &Shared, turn: u32, mac: [u8; 6], ssid: String, pass: String) {
 }
 
 fn connect(sh: &Arc<Shared>, ssid: &str, pass: Option<String>) {
+    // O mesmo pedido outra vez, a meio do primeiro, não traz nada
+    let same = |s: &State| s.phase == Phase::Connecting && s.ssid == ssid;
+    if pass.is_none() && same(&sh.state.lock().unwrap()) {
+        return;
+    }
     let turn = sh.turn.fetch_add(1, Ordering::SeqCst) + 1;
     let (net, known) = {
         let s = sh.state.lock().unwrap();
@@ -731,6 +780,10 @@ fn connect(sh: &Arc<Shared>, ssid: &str, pass: Option<String>) {
     sh.report(turn, Phase::Connecting, "A ligar…");
     let sh = sh.clone();
     thread::spawn(move || {
+        let _alone = RADIO.lock().unwrap_or_else(|e| e.into_inner());
+        if !sh.current(turn) {
+            return;
+        }
         disconnect();
         let mut r = session(&sh, turn, &n, &pass);
         // Os 5 GHz falharam: tenta a outra banda, se a culpa não for da chave
@@ -741,6 +794,11 @@ fn connect(sh: &Arc<Shared>, ssid: &str, pass: Option<String>) {
                 sh.update(|s| (s.era, s.mhz) = (other.era, other.mhz));
                 r = session(&sh, turn, other, &pass);
             }
+        }
+        if sh.current(turn) && matches!(&r, Err(e) if e == SILENT) {
+            disconnect();
+            restart();
+            r = session(&sh, turn, n.spare.as_deref().unwrap_or(&n), &pass);
         }
         if let Err(e) = r {
             if sh.current(turn) {
@@ -758,7 +816,9 @@ fn demo(sh: &Shared, sock: &UnixDatagram) {
     while !fs::exists(crate::part::DATA_READY).unwrap_or(false) {
         thread::sleep(Duration::from_millis(100));
     }
-    sh.load();
+    if lunar_vault::ready() {
+        sh.load();
+    }
     let net = |ssid: &str, dbm, secure, era| Network { ssid: ssid.into(), dbm, mhz: 2412, secure, era, spare: None, bssid: [0; 6], rsn: secure.then(Vec::new) };
     sh.update(|s| {
         s.phase = Phase::Idle;
@@ -849,9 +909,8 @@ pub fn run() {
                     next_scan = Instant::now();
                 }
                 Some("off") => {
-                    sh.turn.fetch_add(1, Ordering::SeqCst);
+                    leave(&sh);
                     sh.update(|s| (s.on, s.phase, s.ssid, s.nets) = (false, Phase::Idle, String::new(), Vec::new()));
-                    disconnect();
                 }
                 // O telemóvel esteve a dormir e a rede caiu: liga-se já
                 Some("wake") => {
@@ -863,6 +922,21 @@ pub fn run() {
                     });
                     next_scan = Instant::now();
                 }
+                Some("restart") if sh.state.lock().unwrap().on => {
+                    let turn = sh.turn.fetch_add(1, Ordering::SeqCst) + 1;
+                    sh.update(|s| (s.phase, s.ssid, s.note, s.lease, s.nets) = (Phase::Starting, String::new(), String::new(), None, Vec::new()));
+                    next_scan = Instant::now() + Duration::from_secs(20);
+                    let (sh, sock) = (sh.clone(), SOCKET);
+                    thread::spawn(move || {
+                        let _alone = RADIO.lock().unwrap_or_else(|e| e.into_inner());
+                        if sh.current(turn) {
+                            disconnect();
+                            restart();
+                            // Procura logo que o rádio volte
+                            let _ = UnixDatagram::unbound().and_then(|s| s.send_to(b"scan", sock));
+                        }
+                    });
+                }
                 // A interface pede enquanto a lista está à vista
                 Some("scan") => next_scan = next_scan.min(Instant::now() + Duration::from_secs(1)),
                 Some("connect") => {
@@ -872,8 +946,7 @@ pub fn run() {
                 Some("look") => sh.state.lock().unwrap().look = Some(Instant::now()),
                 Some("forget") => {
                     if sh.forget(l.next().unwrap_or("")) {
-                        sh.turn.fetch_add(1, Ordering::SeqCst);
-                        disconnect();
+                        leave(&sh);
                     }
                 }
                 Some("ip") => {
@@ -885,9 +958,20 @@ pub fn run() {
                 _ => {}
             }
         }
-        if !loaded && fs::exists(crate::part::DATA_READY).unwrap_or(false) {
+        // Com código, só depois do primeiro desbloqueio
+        if !loaded && lunar_vault::ready() {
             loaded = true;
             sh.load();
+            // As redes vistas ao arrancar ainda lá devem estar: liga-se já, e se
+            // falhar procura-se de novo
+            next_scan = Instant::now();
+            let known = {
+                let s = sh.state.lock().unwrap();
+                s.nets.iter().find(|n| s.on && s.saved.contains_key(&n.ssid)).map(|n| n.ssid.clone())
+            };
+            if let Some(ssid) = known {
+                connect(&sh, &ssid, None);
+            }
         }
         let (on, phase) = {
             let s = sh.state.lock().unwrap();

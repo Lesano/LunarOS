@@ -1,5 +1,5 @@
 diff --git a/arch/arm64/boot/dts/qcom/sdm660-xiaomi-platina.dts b/arch/arm64/boot/dts/qcom/sdm660-xiaomi-platina.dts
-index 2ca576b05..6f127c6dd 100644
+index 2ca576b05..0cc1b2534 100644
 --- a/arch/arm64/boot/dts/qcom/sdm660-xiaomi-platina.dts
 +++ b/arch/arm64/boot/dts/qcom/sdm660-xiaomi-platina.dts
 @@ -15,6 +15,8 @@
@@ -19,7 +19,14 @@ index 2ca576b05..6f127c6dd 100644
  	};
  
  	chosen {
-@@ -38,7 +41,8 @@ framebuffer@9d400000 {
+@@ -32,13 +35,15 @@ chosen {
+ 		#size-cells = <2>;
+ 		ranges;
+ 
++		/* Left on by the bootloader; in use until the msm module loads */
+ 		framebuffer@9d400000 {
+ 			compatible = "simple-framebuffer";
+ 			reg = <0x0 0x9d400000 0x0 (1080 * 2280 * 4)>;
  			width = <1080>;
  			height = <2280>;
  			stride = <(1080 * 4)>;
@@ -29,7 +36,27 @@ index 2ca576b05..6f127c6dd 100644
  		};
  	};
  
-@@ -177,6 +181,7 @@ ts_vdd_vreg: ts-vdd-vreg {
+@@ -159,6 +164,19 @@ cam_dvdd_rear_vreg: cam-dvdd-rear-vreg {
+ 		vin-supply = <&vreg_s5a_1p35>;
+ 	};
+ 
++	/*
++	 * Stands in for the LCDB of the PM660L, which has no driver. The
++	 * bootloader leaves it on, at 5.4 V.
++	 */
++	lcdb_fixed: lcdb-regulator {
++		compatible = "regulator-fixed";
++		regulator-name = "lcdb";
++		regulator-min-microvolt = <5400000>;
++		regulator-max-microvolt = <5400000>;
++		regulator-always-on;
++		regulator-boot-on;
++	};
++
+ 	disp_vdd_vreg: disp-vdd-vreg {
+ 		compatible = "regulator-fixed";
+ 		regulator-name = "display-vdd";
+@@ -177,6 +195,7 @@ ts_vdd_vreg: ts-vdd-vreg {
  		regulator-max-microvolt = <1800000>;
  		startup-delay-us = <4000>;
  		enable-active-high;
@@ -37,11 +64,150 @@ index 2ca576b05..6f127c6dd 100644
  		regulator-boot-on;
  		gpio = <&tlmm 73 GPIO_ACTIVE_HIGH>;
  		pinctrl-names = "default";
-@@ -260,11 +265,108 @@ touchscreen@1 {
+@@ -235,6 +254,136 @@ extcon_usb: extcon-usb {
+ 	};
+ };
+ 
++/*
++ * Sleep in three layers, so the last core to go down also takes its cluster
++ * and then the whole chip with it. Only that last one lets the RPM drop the
++ * rails and the crystal. Values from the stock kernel (sdm660-pm.dtsi).
++ */
++/ {
++	cpus {
++		domain-idle-states {
++			perf_sleep: cluster-sleep-0 {
++				compatible = "domain-idle-state";
++				arm,psci-suspend-param = <0x41000043>;
++				entry-latency-us = <640>;
++				exit-latency-us = <1654>;
++				min-residency-us = <8094>;
++			};
++
++			pwr_sleep: cluster-sleep-1 {
++				compatible = "domain-idle-state";
++				arm,psci-suspend-param = <0x41000043>;
++				entry-latency-us = <800>;
++				exit-latency-us = <2118>;
++				min-residency-us = <7376>;
++			};
++
++			system_sleep: system-sleep {
++				compatible = "domain-idle-state";
++				arm,psci-suspend-param = <0x42000343>;
++				entry-latency-us = <10831>;
++				exit-latency-us = <4506>;
++				min-residency-us = <15337>;
++			};
++		};
++	};
++
++	rpm-master-stats {
++		compatible = "qcom,rpm-master-stats";
++		qcom,rpm-msg-ram = <&apss_master_stats>, <&mpss_master_stats>,
++				   <&adsp_master_stats>, <&cdsp_master_stats>,
++				   <&tz_master_stats>;
++		qcom,master-names = "APSS", "MPSS", "ADSP", "CDSP", "TZ";
++	};
++
++	mpm: interrupt-controller {
++		compatible = "qcom,mpm";
++		qcom,rpm-msg-ram = <&apss_mpm>;
++		interrupts = <GIC_SPI 171 IRQ_TYPE_EDGE_RISING>;
++		mboxes = <&apcs_glb 1>;
++		interrupt-controller;
++		#interrupt-cells = <2>;
++		#power-domain-cells = <0>;
++		interrupt-parent = <&intc>;
++		qcom,mpm-pin-count = <96>;
++		qcom,mpm-pin-map = <2 184>,	/* TSENS */
++				   <52 243>,	/* USB3 LFPS */
++				   <61 177>,	/* LPI direct connect */
++				   <79 347>,	/* QUSB2 PHY */
++				   <80 348>,	/* second QUSB2 PHY */
++				   <87 326>,	/* SPMI: power key, RTC, charger */
++				   <91 487>;	/* LPASS timer */
++	};
++
++	psci {
++		cpu_pd0: power-domain-cpu0 {
++			#power-domain-cells = <0>;
++			power-domains = <&perf_pd>;
++			domain-idle-states = <&perf_cpu_sleep_1>;
++		};
++
++		cpu_pd1: power-domain-cpu1 {
++			#power-domain-cells = <0>;
++			power-domains = <&perf_pd>;
++			domain-idle-states = <&perf_cpu_sleep_1>;
++		};
++
++		cpu_pd2: power-domain-cpu2 {
++			#power-domain-cells = <0>;
++			power-domains = <&perf_pd>;
++			domain-idle-states = <&perf_cpu_sleep_1>;
++		};
++
++		cpu_pd3: power-domain-cpu3 {
++			#power-domain-cells = <0>;
++			power-domains = <&perf_pd>;
++			domain-idle-states = <&perf_cpu_sleep_1>;
++		};
++
++		cpu_pd4: power-domain-cpu4 {
++			#power-domain-cells = <0>;
++			power-domains = <&pwr_pd>;
++			domain-idle-states = <&pwr_cpu_sleep_1>;
++		};
++
++		cpu_pd5: power-domain-cpu5 {
++			#power-domain-cells = <0>;
++			power-domains = <&pwr_pd>;
++			domain-idle-states = <&pwr_cpu_sleep_1>;
++		};
++
++		cpu_pd6: power-domain-cpu6 {
++			#power-domain-cells = <0>;
++			power-domains = <&pwr_pd>;
++			domain-idle-states = <&pwr_cpu_sleep_1>;
++		};
++
++		cpu_pd7: power-domain-cpu7 {
++			#power-domain-cells = <0>;
++			power-domains = <&pwr_pd>;
++			domain-idle-states = <&pwr_cpu_sleep_1>;
++		};
++
++		perf_pd: power-domain-cluster0 {
++			#power-domain-cells = <0>;
++			power-domains = <&system_pd>;
++			domain-idle-states = <&perf_sleep>;
++		};
++
++		pwr_pd: power-domain-cluster1 {
++			#power-domain-cells = <0>;
++			power-domains = <&system_pd>;
++			domain-idle-states = <&pwr_sleep>;
++		};
++
++		system_pd: power-domain-system {
++			#power-domain-cells = <0>;
++			power-domains = <&mpm>;
++			domain-idle-states = <&system_sleep>;
++		};
++	};
++};
++
+ &adreno_gpu {
+ 	status = "disabled";
+ };
+@@ -260,11 +409,110 @@ touchscreen@1 {
  		pinctrl-names = "default";
  		interrupts-extended = <&tlmm 67 IRQ_TYPE_EDGE_FALLING>;
  		reset-gpios = <&tlmm 66 GPIO_ACTIVE_LOW>;
++		/* Same chip as the display: goes off and on with it */
 +		lunar,keep-out-of-reset;
++		panel = <&panel>;
  		touchscreen-size-x = <1080>;
  		touchscreen-size-y = <2280>;
  	};
@@ -146,16 +312,33 @@ index 2ca576b05..6f127c6dd 100644
  &blsp1_uart2 {
  	status = "okay";
  };
-@@ -579,6 +681,8 @@ vreg_l11a_1p8: l11 {
+@@ -274,7 +522,15 @@ &gpucc {
+ };
+ 
+ &mmcc {
+-	status = "disabled";
++	/* Vote for the crystal only while the CPUs are awake */
++	clocks = <&rpmcc RPM_SMD_XO_A_CLK_SRC>,
++		 <&sleep_clk>,
++		 <&gcc GCC_MMSS_GPLL0_CLK>,
++		 <&gcc GCC_MMSS_GPLL0_DIV_CLK>,
++		 <&mdss_dsi0_phy DSI_PIXEL_PLL_CLK>,
++		 <&mdss_dsi0_phy DSI_BYTE_PLL_CLK>,
++		 <0>, <0>, <0>, <0>;
++	status = "okay";
+ };
+ 
+ &pm660_gpios {
+@@ -579,6 +835,8 @@ vreg_l11a_1p8: l11 {
  			regulator-max-microvolt = <1944000>;
  			regulator-enable-ramp-delay = <250>;
  			regulator-ramp-delay = <0>;
-+			/* Also powers the display, which has no driver yet */
++			/* Shared by the display and the touchscreen */
 +			regulator-always-on;
  		};
  
  		vreg_l12a_1p8: l12 {
-@@ -769,7 +873,7 @@ hall_sensor_default: hall-sensor-default-state {
+@@ -769,7 +1027,7 @@ hall_sensor_default: hall-sensor-default-state {
  		pins = "gpio75";
  		function = "gpio";
  		drive-strength = <2>;
@@ -164,7 +347,7 @@ index 2ca576b05..6f127c6dd 100644
  		output-disable;
  	};
  
-@@ -789,3 +893,110 @@ &usb3_dwc3 {
+@@ -789,3 +1047,249 @@ &usb3_dwc3 {
  	dr_mode = "peripheral";
  	extcon = <&extcon_usb>;
  };
@@ -196,8 +379,13 @@ index 2ca576b05..6f127c6dd 100644
 +	};
 +};
 +
++/*
++ * The ADSP refuses its master clock, so the probe always fails, and the vote it
++ * leaves behind keeps the ADSP awake. Only the earpiece, microphones and
++ * headphones need it, and nothing uses those yet.
++ */
 +&lpass_codec {
-+	status = "okay";
++	status = "disabled";
 +};
 +
 +&pm660l_codec {
@@ -275,6 +463,378 @@ index 2ca576b05..6f127c6dd 100644
 +		bias-disable;
 +	};
 +};
++
++&mdss {
++	status = "okay";
++};
++
++&mdss_dsi0 {
++	#address-cells = <1>;
++	#size-cells = <0>;
++	vdd-supply = <&vreg_l1b_0p925>;
++	vdda-supply = <&vreg_l1a_1p225>;
++	status = "okay";
++
++	panel: panel@0 {
++		compatible = "tianma,fhd-video-platina", "novatek,nt36672a";
++		reg = <0>;
++
++		reset-gpios = <&tlmm 53 GPIO_ACTIVE_LOW>;
++		backlight = <&pm660l_wled>;
++
++		vddio-supply = <&vreg_l11a_1p8>;
++		vddneg-supply = <&lcdb_fixed>;
++		vddpos-supply = <&lcdb_fixed>;
++
++		pinctrl-names = "default";
++		pinctrl-0 = <&panel_reset_n &mdp_vsync_n>;
++
++		port {
++			panel_in: endpoint {
++				remote-endpoint = <&mdss_dsi0_out>;
++			};
++		};
++	};
++};
++
++&mdss_dsi0_out {
++	data-lanes = <0 1 2 3>;
++	remote-endpoint = <&panel_in>;
++};
++
++&mdss_dsi0_phy {
++	vcca-supply = <&vreg_l1b_0p925>;
++	status = "okay";
++};
++
++&mmss_smmu {
++	status = "okay";
++};
++
++&cpu0 {
++	/delete-property/ cpu-idle-states;
++	power-domains = <&cpu_pd0>;
++	power-domain-names = "psci";
++};
++
++&cpu1 {
++	/delete-property/ cpu-idle-states;
++	power-domains = <&cpu_pd1>;
++	power-domain-names = "psci";
++};
++
++&cpu2 {
++	/delete-property/ cpu-idle-states;
++	power-domains = <&cpu_pd2>;
++	power-domain-names = "psci";
++};
++
++&cpu3 {
++	/delete-property/ cpu-idle-states;
++	power-domains = <&cpu_pd3>;
++	power-domain-names = "psci";
++};
++
++&cpu4 {
++	/delete-property/ cpu-idle-states;
++	power-domains = <&cpu_pd4>;
++	power-domain-names = "psci";
++};
++
++&cpu5 {
++	/delete-property/ cpu-idle-states;
++	power-domains = <&cpu_pd5>;
++	power-domain-names = "psci";
++};
++
++&cpu6 {
++	/delete-property/ cpu-idle-states;
++	power-domains = <&cpu_pd6>;
++	power-domain-names = "psci";
++};
++
++&cpu7 {
++	/delete-property/ cpu-idle-states;
++	power-domains = <&cpu_pd7>;
++	power-domain-names = "psci";
++};
++
++&rpm_msg_ram {
++	#address-cells = <1>;
++	#size-cells = <1>;
++	ranges = <0 0x00778000 0x7000>;
++
++	apss_master_stats: sram@150 {
++		reg = <0x150 0x60>;
++	};
++
++
++	apss_mpm: sram@1b8 {
++		reg = <0x1b8 0x48>;
++	};
++
++	mpss_master_stats: sram@1150 {
++		reg = <0x1150 0x60>;
++	};
++
++	adsp_master_stats: sram@2150 {
++		reg = <0x2150 0x60>;
++	};
++
++	cdsp_master_stats: sram@3150 {
++		reg = <0x3150 0x60>;
++	};
++
++	tz_master_stats: sram@4150 {
++		reg = <0x4150 0x60>;
++	};
++};
++
++&spmi_bus {
++	interrupts-extended = <&mpm 87 IRQ_TYPE_LEVEL_HIGH>;
++};
++
++&tlmm {
++	wakeup-parent = <&mpm>;
++};
+diff --git a/drivers/clk/qcom/clk-smd-rpm.c b/drivers/clk/qcom/clk-smd-rpm.c
+index 487d715ed..297c9cca2 100644
+--- a/drivers/clk/qcom/clk-smd-rpm.c
++++ b/drivers/clk/qcom/clk-smd-rpm.c
+@@ -201,6 +201,16 @@ static int clk_smd_rpm_handoff(const struct clk_smd_rpm *r)
+ 				 sizeof(req));
+ 	if (ret)
+ 		return ret;
++
++	/*
++	 * Nothing takes back the vote of a clock that no one ever prepares, and
++	 * the interconnect driver assumes the sleep set starts at zero. A vote
++	 * left here keeps the crystal and the rails on for as long as the system
++	 * is up, so ask for nothing in sleep: whoever needs it will.
++	 */
++	if (of_machine_is_compatible("qcom,sdm660"))
++		req.value = 0;
++
+ 	ret = qcom_rpm_smd_write(rpmcc_smd_rpm, QCOM_SMD_RPM_SLEEP_STATE,
+ 				 r->rpm_res_type, r->rpm_clk_id, &req,
+ 				 sizeof(req));
+diff --git a/drivers/gpu/drm/panel/panel-novatek-nt36672a.c b/drivers/gpu/drm/panel/panel-novatek-nt36672a.c
+index 826fadfde..8096160ce 100644
+--- a/drivers/gpu/drm/panel/panel-novatek-nt36672a.c
++++ b/drivers/gpu/drm/panel/panel-novatek-nt36672a.c
+@@ -66,6 +66,14 @@ struct nt36672a_panel_desc {
+ 	enum mipi_dsi_pixel_format format;
+ 	unsigned int lanes;
+ 
++	/*
++	 * How long to wait in and after reset, 200 ms each if zero. Not used the
++	 * first time: a panel still running from the bootloader needs the full
++	 * wait, or it comes up white.
++	 */
++	unsigned int reset_ms;
++	unsigned int ready_ms;
++
+ 	void (*send_init_cmds)(struct mipi_dsi_multi_context *dsi_ctx);
+ 	void (*send_deinit_cmds)(struct mipi_dsi_multi_context *dsi_ctx);
+ };
+@@ -78,6 +86,7 @@ struct nt36672a_panel {
+ 	struct regulator_bulk_data supplies[ARRAY_SIZE(nt36672a_regulator_names)];
+ 
+ 	struct gpio_desc *reset_gpio;
++	bool cold;	/* was powered off by us */
+ };
+ 
+ static inline struct nt36672a_panel *to_nt36672a_panel(struct drm_panel *panel)
+@@ -91,6 +100,7 @@ static void nt36672a_panel_power_off(struct drm_panel *panel)
+ 	int ret;
+ 
+ 	gpiod_set_value(pinfo->reset_gpio, 1);
++	pinfo->cold = true;
+ 
+ 	ret = regulator_bulk_disable(ARRAY_SIZE(pinfo->supplies), pinfo->supplies);
+ 	if (ret)
+@@ -140,9 +150,9 @@ static int nt36672a_panel_power_on(struct nt36672a_panel *pinfo)
+ 	 * FIXME: Try to reduce this 200ms to a lesser value.
+ 	 */
+ 	gpiod_set_value(pinfo->reset_gpio, 1);
+-	msleep(200);
++	msleep(pinfo->cold && pinfo->desc->reset_ms ? pinfo->desc->reset_ms : 200);
+ 	gpiod_set_value(pinfo->reset_gpio, 0);
+-	msleep(200);
++	msleep(pinfo->cold && pinfo->desc->ready_ms ? pinfo->desc->ready_ms : 200);
+ 
+ 	return 0;
+ }
+@@ -158,6 +168,14 @@ static int nt36672a_panel_prepare(struct drm_panel *panel)
+ 	if (pinfo->desc->send_init_cmds)
+ 		pinfo->desc->send_init_cmds(&dsi_ctx);
+ 
++	if (!dsi_ctx.accum_err && pinfo->desc->reset_ms) {
++		u8 mode = 0;
++		int ret = mipi_dsi_dcs_get_power_mode(pinfo->link, &mode);
++
++		dev_info(panel->dev, "%s start, power mode %02x (%d)\n",
++			 pinfo->cold ? "cold" : "first", mode, ret);
++	}
++
+ 	if (dsi_ctx.accum_err < 0)
+ 		gpiod_set_value(pinfo->reset_gpio, 0);
+ 
+@@ -376,6 +394,70 @@ static void tianma_fhd_video_send_deinit_cmds(struct mipi_dsi_multi_context *dsi
+ 	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xff, 0x10);
+ }
+ 
++/* Everything up to the brightness setup, as sent by the stock kernel */
++static const u8 tianma_platina_init_seq[][2] = {
++	{ 0xff, 0x22 }, { 0xfb, 0x01 }, { 0x00, 0x40 }, { 0x01, 0x40 }, { 0x02, 0x40 },
++	{ 0x03, 0x40 }, { 0x04, 0x40 }, { 0x05, 0x40 }, { 0x06, 0x40 }, { 0x07, 0x40 },
++	{ 0x08, 0x40 }, { 0x09, 0x40 }, { 0x0a, 0x40 }, { 0x0b, 0x40 }, { 0x0c, 0x40 },
++	{ 0x0d, 0x40 }, { 0x0e, 0x40 }, { 0x0f, 0x40 }, { 0x10, 0x40 }, { 0x11, 0x50 },
++	{ 0x12, 0x60 }, { 0x13, 0x70 }, { 0x14, 0x58 }, { 0x15, 0x68 }, { 0x16, 0x78 },
++	{ 0x17, 0x77 }, { 0x18, 0x3e }, { 0x19, 0x36 }, { 0x1a, 0x30 }, { 0x1b, 0x28 },
++	{ 0x1c, 0x25 }, { 0x1d, 0x23 }, { 0x1e, 0x26 }, { 0x1f, 0x2a }, { 0x20, 0x30 },
++	{ 0x21, 0x36 }, { 0x22, 0x3c }, { 0x23, 0x40 }, { 0x24, 0x40 }, { 0x25, 0x40 },
++	{ 0x26, 0x40 }, { 0x27, 0x40 }, { 0x28, 0x40 }, { 0x53, 0x01 }, { 0x54, 0x01 },
++	{ 0x55, 0xff }, { 0x56, 0x76 }, { 0x58, 0xc8 }, { 0x59, 0xca }, { 0x5a, 0x48 },
++	{ 0x5b, 0x48 }, { 0x5c, 0x48 }, { 0x5d, 0x48 }, { 0x5e, 0x48 }, { 0x5f, 0x48 },
++	{ 0x60, 0x48 }, { 0x61, 0x48 }, { 0x62, 0x48 }, { 0x63, 0x48 }, { 0x64, 0x48 },
++	{ 0x65, 0x48 }, { 0x66, 0x48 }, { 0x67, 0x48 }, { 0x68, 0x48 }, { 0x69, 0x48 },
++	{ 0x6a, 0x48 }, { 0x6b, 0x48 }, { 0x6c, 0x48 }, { 0x6d, 0x48 }, { 0x6e, 0x48 },
++	{ 0x6f, 0xc8 }, { 0x70, 0x03 }, { 0x71, 0x00 }, { 0x72, 0x80 }, { 0x73, 0x00 },
++	{ 0x74, 0x06 }, { 0x75, 0x0c }, { 0x76, 0x03 }, { 0x77, 0x09 }, { 0x78, 0x0f },
++	{ 0x79, 0x68 }, { 0x7a, 0x8b }, { 0x7c, 0x80 }, { 0x7d, 0x80 }, { 0x7e, 0x80 },
++	{ 0x7f, 0x00 }, { 0x80, 0x00 }, { 0x81, 0x00 }, { 0x83, 0x01 }, { 0x84, 0x00 },
++	{ 0x85, 0x80 }, { 0x86, 0x80 }, { 0x87, 0x80 }, { 0x88, 0x40 }, { 0x89, 0x83 },
++	{ 0x8a, 0x86 }, { 0xb7, 0x76 }, { 0xb8, 0x76 }, { 0xff, 0x23 }, { 0xfb, 0x01 },
++	{ 0x00, 0x60 }, { 0x07, 0x00 }, { 0x08, 0x01 }, { 0x09, 0x00 }, { 0x11, 0x01 },
++	{ 0x12, 0x80 }, { 0x15, 0x6d }, { 0x16, 0x0b }, { 0x29, 0x0a }, { 0x30, 0xff },
++	{ 0x31, 0xff }, { 0x32, 0xff }, { 0x33, 0xff }, { 0x34, 0xff }, { 0x35, 0xff },
++	{ 0x36, 0xff }, { 0x37, 0xff }, { 0x38, 0xfc }, { 0x39, 0xf9 }, { 0x3a, 0xf5 },
++	{ 0x3b, 0xf1 }, { 0x3d, 0xee }, { 0x3f, 0xeb }, { 0x40, 0xe9 }, { 0x41, 0xe5 },
++	{ 0x2a, 0x13 }, { 0x45, 0xff }, { 0x46, 0xf5 }, { 0x47, 0xea }, { 0x48, 0xdf },
++	{ 0x49, 0xd5 }, { 0x4a, 0xca }, { 0x4b, 0xc0 }, { 0x4c, 0xb6 }, { 0x4d, 0xac },
++	{ 0x4e, 0xa2 }, { 0x4f, 0x98 }, { 0x50, 0x8e }, { 0x51, 0x84 }, { 0x52, 0x7a },
++	{ 0x53, 0x70 }, { 0x54, 0x66 }, { 0x2b, 0x0e }, { 0x58, 0xff }, { 0x59, 0xff },
++	{ 0x5a, 0xff }, { 0x5b, 0xff }, { 0x5c, 0xff }, { 0x5d, 0xff }, { 0x5e, 0xff },
++	{ 0x5f, 0xff }, { 0x60, 0xf6 }, { 0x61, 0xec }, { 0x62, 0xe3 }, { 0x63, 0xd9 },
++	{ 0x64, 0xd0 }, { 0x65, 0xc7 }, { 0x66, 0xbd }, { 0x67, 0xb3 }, { 0x01, 0x84 },
++	{ 0x06, 0x01 }, { 0x05, 0x2d }, { 0x04, 0x05 }, { 0xff, 0x25 }, { 0xfb, 0x01 },
++	{ 0x05, 0x04 }, { 0xff, 0x10 }, { 0xfb, 0x01 }, { 0x35, 0x00 },
++};
++
++static void tianma_platina_init_cmds(struct mipi_dsi_multi_context *dsi_ctx)
++{
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(tianma_platina_init_seq); i++)
++		mipi_dsi_dcs_write_buffer_multi(dsi_ctx, tianma_platina_init_seq[i],
++						ARRAY_SIZE(tianma_platina_init_seq[i]));
++
++	/* The backlight is driven by WLED, keep the panel's own dimming at max */
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, MIPI_DCS_SET_DISPLAY_BRIGHTNESS, 0x07, 0xff);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, MIPI_DCS_WRITE_CONTROL_DISPLAY, 0x24);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, MIPI_DCS_WRITE_POWER_SAVE, 0x00);
++
++	/* The stock kernel turns the display on before leaving sleep mode */
++	mipi_dsi_dcs_set_display_on_multi(dsi_ctx);
++	mipi_dsi_dcs_exit_sleep_mode_multi(dsi_ctx);
++	mipi_dsi_msleep(dsi_ctx, 70);
++
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xff, 0x24);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xfb, 0x01);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xc3, 0x01);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xc4, 0x54);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xc2, 0x8e);
++	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xff, 0x10);
++}
++
+ static void lavender_tulip_init_cmds(struct mipi_dsi_multi_context *dsi_ctx)
+ {
+ 	/*
+@@ -875,6 +957,41 @@ static const struct nt36672a_panel_desc tianma_fhd_video_panel_desc = {
+ 	.send_deinit_cmds = tianma_fhd_video_send_deinit_cmds,
+ };
+ 
++/* Xiaomi Mi 8 Lite, timings from the stock device tree */
++static const struct drm_display_mode tianma_platina_panel_mode = {
++	.clock		= (1080 + 92 + 20 + 140) * (2280 + 16 + 2 + 10) * 60 / 1000,
++
++	.hdisplay	= 1080,
++	.hsync_start	= 1080 + 92,
++	.hsync_end	= 1080 + 92 + 20,
++	.htotal		= 1080 + 92 + 20 + 140,
++
++	.vdisplay	= 2280,
++	.vsync_start	= 2280 + 16,
++	.vsync_end	= 2280 + 16 + 2,
++	.vtotal		= 2280 + 16 + 2 + 10,
++
++	.type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED,
++};
++
++static const struct nt36672a_panel_desc tianma_platina_panel_desc = {
++	.display_mode = &tianma_platina_panel_mode,
++
++	.width_mm = 68,
++	.height_mm = 144,
++
++	.mode_flags = MIPI_DSI_MODE_LPM | MIPI_DSI_MODE_VIDEO
++			| MIPI_DSI_MODE_VIDEO_HSE
++			| MIPI_DSI_CLOCK_NON_CONTINUOUS
++			| MIPI_DSI_MODE_VIDEO_BURST,
++	.format = MIPI_DSI_FMT_RGB888,
++	.lanes = 4,
++	.reset_ms = 10,
++	.ready_ms = 20,
++	.send_init_cmds = tianma_platina_init_cmds,
++	.send_deinit_cmds = tianma_fhd_video_send_deinit_cmds,
++};
++
+ /* common for both lavender-tianma and lavender-shenchao panels */
+ static const struct drm_display_mode lavender_panel_default_mode = {
+ 	.clock		= (1080 + 90 + 2 + 120) * (2340 + 10 + 3 + 8) * 60 / 1000,
+@@ -1138,6 +1255,7 @@ static void nt36672a_panel_remove(struct mipi_dsi_device *dsi)
+ static const struct of_device_id panel_nt36672a_match[] = {
+ 	{ .compatible = "shenchao,fhdplus-video", .data = &shenchao_lavender_panel_desc },
+ 	{ .compatible = "tianma,fhd-video", .data = &tianma_fhd_video_panel_desc },
++	{ .compatible = "tianma,fhd-video-platina", .data = &tianma_platina_panel_desc },
+ 	{ .compatible = "tianma,tl060fvxs16-00", .data = &tianma_jasmine_panel_desc },
+ 	{ .compatible = "tianma,tl062fvmc32-01", .data = &tianma_sprout_panel_desc },
+ 	{ .compatible = "tianma,tl063fvmca01-00", .data = &tianma_lavender_panel_desc },
+diff --git a/drivers/i2c/busses/i2c-qup.c b/drivers/i2c/busses/i2c-qup.c
+index ee7915ee2..37162e0e7 100644
+--- a/drivers/i2c/busses/i2c-qup.c
++++ b/drivers/i2c/busses/i2c-qup.c
+@@ -1991,27 +1991,9 @@ static int qup_i2c_pm_resume_runtime(struct device *device)
+ 	return qup_i2c_enable_clocks(qup);
+ }
+ 
+-static int qup_i2c_suspend(struct device *device)
+-{
+-	if (!pm_runtime_suspended(device))
+-		return qup_i2c_pm_suspend_runtime(device);
+-	return 0;
+-}
+-
+-static int qup_i2c_resume(struct device *device)
+-{
+-	int ret;
+-
+-	ret = qup_i2c_pm_resume_runtime(device);
+-	if (ret)
+-		return ret;
+-
+-	pm_request_autosuspend(device);
+-	return 0;
+-}
+-
+ static const struct dev_pm_ops qup_i2c_qup_pm_ops = {
+-	SYSTEM_SLEEP_PM_OPS(qup_i2c_suspend, qup_i2c_resume)
++	/* Leaves the clocks as they were: turning them on at every resume leaked */
++	SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
+ 	RUNTIME_PM_OPS(qup_i2c_pm_suspend_runtime,
+ 		       qup_i2c_pm_resume_runtime, NULL)
+ };
 diff --git a/drivers/input/touchscreen/novatek-nvt-ts.c b/drivers/input/touchscreen/novatek-nvt-ts.c
 index dd453b300..846bfa4bf 100644
 --- a/drivers/input/touchscreen/novatek-nvt-ts.c
@@ -320,6 +880,192 @@ index dd453b300..846bfa4bf 100644
  	regulator_bulk_disable(ARRAY_SIZE(data->regulators), data->regulators);
  	if (error)
  		return error;
+diff --git a/drivers/interconnect/qcom/icc-rpm.c b/drivers/interconnect/qcom/icc-rpm.c
+index 407233f2d..620f2503a 100644
+--- a/drivers/interconnect/qcom/icc-rpm.c
++++ b/drivers/interconnect/qcom/icc-rpm.c
+@@ -442,7 +442,7 @@ static int qcom_icc_set(struct icc_node *src, struct icc_node *dst)
+ 	 * to vote for a value that's below the lower threshold, so let's not do so.
+ 	 */
+ 	if (qp->keep_alive)
+-		active_rate = max(ICC_BUS_CLK_MIN_RATE, active_rate);
++		active_rate = max_t(u64, qp->min_active_rate ?: ICC_BUS_CLK_MIN_RATE, active_rate);
+ 
+ 	/* Some providers have a non-RPM-owned bus clock - convert kHz->Hz for the CCF */
+ 	if (qp->bus_clk) {
+@@ -570,6 +570,7 @@ int qnoc_probe(struct platform_device *pdev)
+ 
+ 	qp->ignore_enxio = desc->ignore_enxio;
+ 	qp->keep_alive = desc->keep_alive;
++	qp->min_active_rate = desc->min_active_rate;
+ 	qp->type = desc->type;
+ 	qp->qos_offset = desc->qos_offset;
+ 
+diff --git a/drivers/interconnect/qcom/icc-rpm.h b/drivers/interconnect/qcom/icc-rpm.h
+index d2c5f45ee..ab42c35a8 100644
+--- a/drivers/interconnect/qcom/icc-rpm.h
++++ b/drivers/interconnect/qcom/icc-rpm.h
+@@ -49,6 +49,8 @@ struct rpm_clk_resource {
+  * @bus_clk_desc: a pointer to a rpm_clk_resource description of bus clocks
+  * @bus_clk: a pointer to a HLOS-owned bus clock
+  * @keep_alive: whether to always keep a minimum vote on the bus clocks
++ * @min_active_rate: that minimum while the CPUs are awake, in kHz, if not the
++ *		     default one
+  * @ignore_enxio: whether to ignore ENXIO errors (for MSM8974)
+  * @num_intf_clks: the total number of intf_clks clk_bulk_data entries
+  * @intf_clks: a clk_bulk_data array of interface clocks
+@@ -64,6 +66,7 @@ struct qcom_icc_provider {
+ 	const struct rpm_clk_resource *bus_clk_desc;
+ 	struct clk *bus_clk;
+ 	bool keep_alive;
++	u32 min_active_rate;
+ 	bool ignore_enxio;
+ 	int num_intf_clks;
+ 	struct clk_bulk_data intf_clks[] __counted_by(num_intf_clks);
+@@ -134,6 +137,7 @@ struct qcom_icc_desc {
+ 	const char * const *intf_clocks;
+ 	size_t num_intf_clocks;
+ 	bool keep_alive;
++	u32 min_active_rate;
+ 	enum qcom_icc_type type;
+ 	const struct regmap_config *regmap_cfg;
+ 	unsigned int qos_offset;
+diff --git a/drivers/interconnect/qcom/sdm660.c b/drivers/interconnect/qcom/sdm660.c
+index d8c979a12..345322821 100644
+--- a/drivers/interconnect/qcom/sdm660.c
++++ b/drivers/interconnect/qcom/sdm660.c
+@@ -1506,8 +1506,14 @@ static const struct regmap_config sdm660_a2noc_regmap_config = {
+ 	.fast_io	= true,
+ };
+ 
++/*
++ * The CPUs, USB, Wi-Fi and audio have no bandwidth votes of their own, so every
++ * bus keeps a floor while the CPUs are awake. Nothing is held in sleep.
++ */
+ static const struct qcom_icc_desc sdm660_a2noc = {
+ 	.type = QCOM_ICC_NOC,
++	.keep_alive = true,
++	.min_active_rate = 200000,
+ 	.nodes = sdm660_a2noc_nodes,
+ 	.num_nodes = ARRAY_SIZE(sdm660_a2noc_nodes),
+ 	.bus_clk_desc = &aggre2_clk,
+@@ -1537,6 +1543,8 @@ static const struct regmap_config sdm660_bimc_regmap_config = {
+ 
+ static const struct qcom_icc_desc sdm660_bimc = {
+ 	.type = QCOM_ICC_BIMC,
++	.keep_alive = true,
++	.min_active_rate = 1296000,
+ 	.nodes = sdm660_bimc_nodes,
+ 	.num_nodes = ARRAY_SIZE(sdm660_bimc_nodes),
+ 	.bus_clk_desc = &bimc_clk,
+@@ -1593,6 +1601,8 @@ static const struct regmap_config sdm660_cnoc_regmap_config = {
+ 
+ static const struct qcom_icc_desc sdm660_cnoc = {
+ 	.type = QCOM_ICC_NOC,
++	.keep_alive = true,
++	.min_active_rate = 75000,
+ 	.nodes = sdm660_cnoc_nodes,
+ 	.num_nodes = ARRAY_SIZE(sdm660_cnoc_nodes),
+ 	.bus_clk_desc = &bus_2_clk,
+@@ -1655,6 +1665,7 @@ static const struct regmap_config sdm660_mnoc_regmap_config = {
+ 
+ static const struct qcom_icc_desc sdm660_mnoc = {
+ 	.type = QCOM_ICC_NOC,
++	.keep_alive = true,
+ 	.nodes = sdm660_mnoc_nodes,
+ 	.num_nodes = ARRAY_SIZE(sdm660_mnoc_nodes),
+ 	.bus_clk_desc = &mmaxi_0_clk,
+@@ -1694,6 +1705,8 @@ static const struct regmap_config sdm660_snoc_regmap_config = {
+ 
+ static const struct qcom_icc_desc sdm660_snoc = {
+ 	.type = QCOM_ICC_NOC,
++	.keep_alive = true,
++	.min_active_rate = 200000,
+ 	.nodes = sdm660_snoc_nodes,
+ 	.num_nodes = ARRAY_SIZE(sdm660_snoc_nodes),
+ 	.bus_clk_desc = &bus_1_clk,
+@@ -1717,6 +1730,7 @@ static struct platform_driver sdm660_noc_driver = {
+ 	.driver = {
+ 		.name = "qnoc-sdm660",
+ 		.of_match_table = sdm660_noc_of_match,
++		.sync_state = icc_sync_state,
+ 	},
+ };
+ module_platform_driver(sdm660_noc_driver);
+diff --git a/drivers/irqchip/irq-qcom-mpm.c b/drivers/irqchip/irq-qcom-mpm.c
+index 8c575d7ce..c8c98bf09 100644
+--- a/drivers/irqchip/irq-qcom-mpm.c
++++ b/drivers/irqchip/irq-qcom-mpm.c
+@@ -21,6 +21,9 @@
+ #include <linux/slab.h>
+ #include <linux/soc/qcom/irq.h>
+ #include <linux/spinlock.h>
++#include <linux/suspend.h>
++
++#include <clocksource/arm_arch_timer.h>
+ 
+ /*
+  * This is the driver for Qualcomm MPM (MSM Power Manager) interrupt controller,
+@@ -69,6 +72,19 @@
+ #define MPM_REG_POLARITY	3
+ #define MPM_REG_STATUS		4
+ 
++/*
++ * Longest sleep in suspend, in seconds. Zero never lets the SoC go down. The
++ * SDM660 did not come back from sleeps with a limit of five minutes or more.
++ */
++static unsigned int max_sleep_s = 30;
++module_param(max_sleep_s, uint, 0644);
++
++/* What ended the last sleeps: times the RPM woke us, and the pins it saw */
++static unsigned int wakeups;
++module_param(wakeups, uint, 0444);
++static unsigned int last_pins[4];
++module_param_array(last_pins, uint, NULL, 0444);
++
+ /* MPM pin map to GIC hwirq */
+ struct mpm_gic_map {
+ 	int pin;
+@@ -270,10 +286,13 @@ static irqreturn_t qcom_mpm_handler(int irq, void *dev_id)
+ 	unsigned long flags;
+ 	int i, j;
+ 
++	wakeups++;
+ 	for (i = 0; i < priv->reg_stride; i++) {
+ 		raw_spin_lock_irqsave(&priv->lock, flags);
+ 		enable = qcom_mpm_read(priv, MPM_REG_ENABLE, i);
+ 		pending = qcom_mpm_read(priv, MPM_REG_STATUS, i);
++		if (i < ARRAY_SIZE(last_pins))
++			last_pins[i] = pending;
+ 		pending &= enable;
+ 		raw_spin_unlock_irqrestore(&priv->lock, flags);
+ 
+@@ -296,11 +315,25 @@ static int mpm_pd_power_off(struct generic_pm_domain *genpd)
+ {
+ 	struct qcom_mpm_priv *priv = container_of(genpd, struct qcom_mpm_priv,
+ 						  genpd);
++	u64 expiry = 0;
+ 	int i, ret;
+ 
+ 	for (i = 0; i < priv->reg_stride; i++)
+ 		qcom_mpm_write(priv, MPM_REG_STATUS, i, 0);
+ 
++	/*
++	 * Tell the RPM until when it may sleep, in arch timer ticks. Zero, which
++	 * is always in the past, keeps it in the lightest state: right for CPU
++	 * idle, where a timer may be due at any moment. In suspend the limit is
++	 * only a safety net: the CPUs look around and go back to sleep.
++	 */
++	if (pm_suspend_in_progress() && max_sleep_s)
++		expiry = arch_timer_read_counter() +
++			 (u64)max_sleep_s * arch_timer_get_cntfrq();
++	writel_relaxed(lower_32_bits(expiry), priv->base);
++	writel_relaxed(upper_32_bits(expiry), priv->base + 4);
++	wmb();
++
+ 	/* Notify RPM to write vMPM into HW */
+ 	ret = mbox_send_message(priv->mbox_chan, NULL);
+ 	if (ret < 0)
 diff --git a/drivers/net/wireless/ath/ath10k/core.c b/drivers/net/wireless/ath/ath10k/core.c
 index 2257bdd92..ab8cc0e8d 100644
 --- a/drivers/net/wireless/ath/ath10k/core.c
@@ -884,3 +1630,53 @@ index 000000000..ad7b4d865
 +
 +MODULE_DESCRIPTION("ASoC NXP TFA9894 direct-mode driver");
 +MODULE_LICENSE("GPL");
+diff --git a/sound/soc/qcom/sm8250.c b/sound/soc/qcom/sm8250.c
+index 76dc3a3f4..9294d461d 100644
+--- a/sound/soc/qcom/sm8250.c
++++ b/sound/soc/qcom/sm8250.c
+@@ -153,9 +153,44 @@ static int sm8250_snd_hw_free(struct snd_pcm_substream *substream)
+ 	return qcom_snd_sdw_hw_free(substream, &data->stream_prepared[cpu_dai->id]);
+ }
+ 
++/* A bit clock left on after the last stream keeps the whole ADSP awake */
++static void sm8250_snd_shutdown(struct snd_pcm_substream *substream)
++{
++	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
++	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
++	int clk;
++
++	qcom_snd_sdw_shutdown(substream);
++
++	switch (cpu_dai->id) {
++	case PRIMARY_MI2S_RX:
++		clk = Q6AFE_LPASS_CLK_ID_PRI_MI2S_IBIT;
++		break;
++	case SECONDARY_MI2S_RX:
++		clk = Q6AFE_LPASS_CLK_ID_SEC_MI2S_IBIT;
++		break;
++	case TERTIARY_MI2S_RX:
++		clk = Q6AFE_LPASS_CLK_ID_TER_MI2S_IBIT;
++		break;
++	case QUINARY_MI2S_RX:
++		clk = Q6AFE_LPASS_CLK_ID_QUI_MI2S_IBIT;
++		break;
++	case LPI_MI2S_RX_0:
++		clk = Q6AFE_LPASS_CLK_ID_INT0_MI2S_IBIT;
++		break;
++	case LPI_MI2S_TX_3:
++		clk = Q6AFE_LPASS_CLK_ID_INT3_MI2S_IBIT;
++		break;
++	default:
++		return;
++	}
++
++	snd_soc_dai_set_sysclk(cpu_dai, clk, 0, substream->stream);
++}
++
+ static const struct snd_soc_ops sm8250_be_ops = {
+ 	.startup = sm8250_snd_startup,
+-	.shutdown = qcom_snd_sdw_shutdown,
++	.shutdown = sm8250_snd_shutdown,
+ 	.hw_free = sm8250_snd_hw_free,
+ 	.prepare = sm8250_snd_prepare,
+ };

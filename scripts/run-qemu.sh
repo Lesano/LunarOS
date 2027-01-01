@@ -6,6 +6,8 @@
 # Para sair: "poweroff", ou Ctrl-A e depois X.
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
+# LUNAR_KOUT: outro kernel, por exemplo com um cabo USB a fingir
+KOUT="${LUNAR_KOUT:-$KOUT}"
 export LD_LIBRARY_PATH="$HOSTLIBS:$HOST/usr/lib/x86_64-linux-gnu/pulseaudio"
 export QEMU_MODULE_DIR="$HOST/usr/lib/x86_64-linux-gnu/qemu"
 SIZE=xres=1080,yres=2280

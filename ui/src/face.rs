@@ -76,19 +76,39 @@ const DOTS: [[u8; 7]; 10] = [
     [31, 16, 30, 1, 1, 17, 14], [6, 8, 16, 30, 17, 17, 14], [31, 1, 2, 4, 8, 8, 8], [14, 17, 17, 14, 17, 17, 14], [14, 17, 17, 15, 1, 2, 12],
 ];
 
+/// Meia altura de cada relógio, no tamanho médio.
+const HALF: [f32; 12] = [52.0, 52.0, 112.0, 92.0, 108.0, 96.0, 96.0, 52.0, 52.0, 92.0, 66.0, 104.0];
+
 pub fn draw(c: &mut Canvas, h: f32, s: &Settings, now: &Clock) {
     let k = [0.78, 1.0, 1.2][s.size as usize % 3];
-    let ink = theme::clock();
-    // Meia altura do relógio e espaço até à data
-    let half = [52.0, 52.0, 112.0, 92.0, 108.0, 96.0, 96.0, 52.0, 52.0, 92.0, 66.0, 104.0][s.face as usize % 12] * k;
+    let half = HALF[s.face as usize % 12] * k;
     let y = match s.place {
         1 => h / 2.0 - 40.0,
         2 => h - 148.0 - half,
         _ => 178.0 + half - if matches!(s.face, 0 | 1 | 7 | 8) { 52.0 * (k - 1.0) } else { 40.0 },
     };
+    paint(c, s.face, k, y, now);
+}
+
+/// O mesmo relógio no ecrã inicial, que só tem lugar até à linha do evento.
+pub fn home(c: &mut Canvas, style: u8, now: &Clock) {
+    let half = HALF[style as usize % 12];
+    // Com a data por baixo, e na lua também a fase
+    let below = if style == 4 { 58.0 } else { 34.0 };
+    let k = ((ROOM.1 - ROOM.0 - below) / (2.0 * half)).min(1.0);
+    paint(c, style, k, (ROOM.0 + ROOM.1 - below) / 2.0, now);
+}
+
+/// Topo e fundo do lugar do relógio no início.
+const ROOM: (f32, f32) = (62.0, 304.0);
+
+/// Com o meio em `y` e `k` vezes o tamanho médio.
+fn paint(c: &mut Canvas, style: u8, k: f32, y: f32, now: &Clock) {
+    let ink = theme::clock();
+    let half = HALF[style as usize % 12] * k;
     let (hour, minute) = now.time.split_once(':').unwrap_or(("0", "0"));
     let (hh, mm): (usize, usize) = (hour.parse().unwrap_or(0), minute.parse().unwrap_or(0));
-    match s.face {
+    match style {
         1 => c.text(&now.time, 193.0, y, 0.5, 104.0 * k, Bold, -4.0, ink),
         2 => {
             c.text(hour, 193.0, y - 54.0 * k, 0.5, 136.0 * k, Bold, -4.0, ink);
@@ -190,7 +210,7 @@ pub fn draw(c: &mut Canvas, h: f32, s: &Settings, now: &Clock) {
     }
     let mut below = y + half + 22.0;
     c.text(&now.date, 195.0, below, 0.5, 17.0, Regular, 0.0, MUTED);
-    if s.face == 4 {
+    if style == 4 {
         below += 24.0;
         c.text(phase_name(now.moon), 195.0, below, 0.5, 14.0, Regular, 0.0, MUTED);
     }

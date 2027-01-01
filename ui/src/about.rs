@@ -31,6 +31,17 @@ fn cpu_heat() -> Option<f32> {
     Some(number(zone.path().join("temp").to_str()?)? / 1000.0)
 }
 
+/// Há quanto tempo o telemóvel está ligado.
+pub fn uptime() -> String {
+    let s: f64 = read("/proc/uptime").and_then(|t| t.split(' ').next()?.parse().ok()).unwrap_or(0.0);
+    let m = s as u64 / 60;
+    match (m / 1440, m / 60 % 24, m % 60) {
+        (0, 0, m) => format!("{m} min"),
+        (0, h, m) => format!("{h} h {m} min"),
+        (d, h, _) => format!("{d} d {h} h"),
+    }
+}
+
 /// Programas instalados com o apk.
 fn programs() -> Option<usize> {
     let t = fs::read_to_string("/data/alpine/lib/apk/db/installed").ok()?;

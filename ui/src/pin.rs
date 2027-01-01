@@ -4,6 +4,7 @@
 use crate::apps::{Act, View};
 use crate::draw::Weight::*;
 use crate::{BG, FG, MUTED};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Formas de código, pela ordem em que ficam guardadas.
@@ -23,6 +24,8 @@ pub const KINDS: [(&str, &str); 5] = [
 /// Lado do quadro dos toques e do desenho
 const BOARD: f32 = 282.0;
 const ROUNDS: u32 = 60_000;
+/// Nas definições, no lugar do resumo: quem confirma o código é o cofre
+pub const VAULT: &str = "cofre";
 
 pub enum Entry {
     More,
@@ -46,13 +49,36 @@ pub struct Pad {
     pub message: String,
     wrong: u32,
     blocked: Option<Instant>,
+    /// O cofre está a confirmar ou a trocar o código
+    pub busy: bool,
+}
+
+/// Trabalho do cofre noutro fio: confirmar um código demora de propósito, e o
+/// ecrã não pode parar por isso.
+pub struct Job(Arc<Mutex<Option<std::io::Result<bool>>>>);
+
+pub fn job(work: impl FnOnce() -> std::io::Result<bool> + Send + 'static) -> Job {
+    let out = Arc::new(Mutex::new(None));
+    let to = out.clone();
+    std::thread::spawn(move || {
+        let r = work();
+        *to.lock().unwrap() = Some(r);
+    });
+    Job(out)
+}
+
+impl Job {
+    /// A resposta, uma só vez, quando houver.
+    pub fn poll(&self) -> Option<std::io::Result<bool>> {
+        self.0.lock().unwrap().take()
+    }
 }
 
 impl Default for Pad {
     fn default() -> Self {
         Self {
             kind: FREE, taps: 0, shuffle: false, hide: false, order: DIGITS, finger: None, lit: None,
-            digits: String::new(), message: String::new(), wrong: 0, blocked: None,
+            digits: String::new(), message: String::new(), wrong: 0, blocked: None, busy: false,
         }
     }
 }
@@ -78,6 +104,13 @@ pub fn hash(pin: &str) -> String {
 
 fn matches(stored: &str, pin: &str) -> bool {
     stored.split_once(':').is_some_and(|(salt, sum)| hex(&digest(pin, salt.as_bytes())) == sum)
+}
+
+pub fn right(stored: &str, pin: &str) -> bool {
+    if stored == VAULT {
+        return lunar_vault::quick(pin).unwrap_or_else(|| lunar_vault::unlock(pin).unwrap_or(false));
+    }
+    matches(stored, pin)
 }
 
 impl Pad {
@@ -123,7 +156,7 @@ impl Pad {
 
     /// '<' apaga, 'k' confirma.
     pub fn press(&mut self, key: char) -> Entry {
-        if self.wait().is_some() {
+        if self.wait().is_some() || self.busy {
             return Entry::More;
         }
         self.message.clear();
@@ -149,7 +182,7 @@ impl Pad {
 
     /// Dedo no desenho, em unidades do ecrã; `top` é o cimo do código.
     pub fn trace(&mut self, p: (f32, f32), top: f32) {
-        if self.wait().is_some() {
+        if self.wait().is_some() || self.busy {
             return;
         }
         if self.finger.is_none() {
@@ -197,9 +230,15 @@ impl Pad {
         self.lit = None;
     }
 
-    /// Confirma o PIN; a cada 5 erros faz esperar, cada vez mais.
+    /// Confirma o código. Com o cofre só demora se ele ainda não se abriu desde
+    /// que a interface começou.
     pub fn check(&mut self, stored: &str, pin: &str) -> bool {
-        if matches(stored, pin) {
+        self.verdict(right(stored, pin))
+    }
+
+    /// Conta os erros: a cada 5 faz esperar, cada vez mais.
+    pub fn verdict(&mut self, good: bool) -> bool {
+        if good {
             (self.wrong, self.blocked) = (0, None);
             return true;
         }
@@ -215,9 +254,10 @@ impl Pad {
     pub fn draw(&self, v: &mut View, y: f32) {
         let n = self.digits.len();
         let (min, _) = self.limits();
-        // Nos toques não se mostra quantos faltam; o desenho vê-se por si
+        // No PIN livre e nos toques não há conta certa: só os que já lá estão. O
+        // desenho vê-se por si
         let shown = match self.kind {
-            KNOCK => n,
+            FREE | KNOCK => n,
             PATTERN => 0,
             _ => n.max(min),
         };

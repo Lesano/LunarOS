@@ -2,6 +2,9 @@
 
 use ab_glyph::{point, Font, FontRef, PxScale, ScaleFont};
 use kurbo::{BezPath, PathEl};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 use tiny_skia::*;
 
 #[derive(Clone, Copy)]
@@ -38,6 +41,53 @@ impl Fonts {
 fn color(hex: u32) -> Color {
     let hex = crate::theme::map(hex);
     Color::from_rgba8(hex as u8, (hex >> 8) as u8, (hex >> 16) as u8, 255)
+}
+
+/// Forma já rasterizada: só quanto cada ponto está coberto.
+struct Stamp {
+    left: i32,
+    top: i32,
+    w: usize,
+    cover: Vec<u8>,
+}
+
+/// O que distingue uma letra (peso, letra) ou um ícone (o desenho), o tamanho
+/// e a fracção de ponto em que calha, em quartos.
+#[derive(PartialEq, Eq, Hash)]
+enum Shape {
+    Glyph(u8, u16, u32, u8),
+    Icon(String, u32, u8, u8),
+}
+
+/// Bytes guardados; ao passar daqui esquece-se tudo e começa-se de novo
+const STAMPS: usize = 8 << 20;
+
+thread_local! {
+    /// Calcular uma letra ou um ícone custa muito mais do que colá-lo, e são
+    /// quase sempre os mesmos
+    static CACHE: RefCell<(HashMap<Shape, Rc<Stamp>>, usize)> = RefCell::default();
+}
+
+fn cached(key: Shape, make: impl FnOnce() -> Stamp) -> Rc<Stamp> {
+    if let Some(s) = CACHE.with_borrow(|c| c.0.get(&key).cloned()) {
+        return s;
+    }
+    let made = Rc::new(make());
+    CACHE.with_borrow_mut(|(all, size)| {
+        *size += made.cover.len() + 100;
+        if *size > STAMPS {
+            all.clear();
+            *size = made.cover.len();
+        }
+        all.insert(key, made.clone());
+    });
+    made
+}
+
+/// Parte inteira e fracção, em quartos.
+fn quarter(v: f32) -> (i32, u8) {
+    let q = (v * 4.0).round() as i32;
+    (q.div_euclid(4), q.rem_euclid(4) as u8)
 }
 
 pub struct Canvas<'a> {
@@ -205,9 +255,58 @@ impl<'a> Canvas<'a> {
     }
 
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, hex: u32) {
+        // Mais fino do que isto, a conta dos cantos já não serve
+        if w.min(h) * self.s >= 4.0 {
+            return self.slab(x, y, w, h, r, hex);
+        }
         if let Some(p) = Self::rounded(x, y, w, h, r) {
             let t = Transform::from_scale(self.s, self.s);
             self.pm.fill_path(&p, &Self::paint(hex), FillRule::Winding, t, None);
+        }
+    }
+
+    /// Rectângulo cheio de cantos redondos. Só a borda precisa de contas; o
+    /// miolo, que é quase tudo, é encher.
+    fn slab(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, hex: u32) {
+        let s = self.s;
+        let (hw, hh) = (w * s / 2.0, h * s / 2.0);
+        let (cx, cy) = (x * s + hw, y * s + hh);
+        let r = (r * s).min(hw).min(hh);
+        let (pw, ph) = (self.pm.width() as usize, self.pm.height() as usize);
+        let hex = crate::theme::map(hex);
+        let px = [hex as u8, (hex >> 8) as u8, (hex >> 16) as u8, 255];
+        let data = self.pm.data_mut();
+        // Quanto de um ponto fica dentro, pela distância à borda
+        let cover = |px: usize, dy: f32| {
+            let qx = (px as f32 + 0.5 - cx).abs() - hw + r;
+            let d = qx.max(0.0).hypot(dy.max(0.0)) + qx.max(dy).min(0.0) - r;
+            (0.5 - d).clamp(0.0, 1.0)
+        };
+        let clip = |v: f32, max: usize| v.clamp(0.0, max as f32) as usize;
+        let (left, right) = (clip((cx - hw).floor(), pw), clip((cx + hw).ceil(), pw));
+        for gy in clip((cy - hh).floor(), ph)..clip((cy + hh).ceil(), ph) {
+            let dy = (gy as f32 + 0.5 - cy).abs() - hh + r;
+            let row = &mut data[gy * pw * 4..(gy + 1) * pw * 4];
+            // Parte da linha que está toda dentro
+            let inset = if dy > 0.0 { r - ((r - 0.5) * (r - 0.5) - dy * dy).max(0.0).sqrt() } else { 0.5 };
+            let solid = dy <= r - 0.5;
+            let (a, b) = match solid {
+                true => (clip((cx - hw + inset).ceil(), pw).max(left), clip((cx + hw - inset).floor(), pw).min(right)),
+                false => (right, right),
+            };
+            let (a, b) = if a < b { (a, b) } else { (right, right) };
+            for gx in (left..a).chain(b..right) {
+                let k = (cover(gx, dy) * 255.0 + 0.5) as u32;
+                if k == 0 {
+                    continue;
+                }
+                for (d, c) in row[gx * 4..gx * 4 + 4].iter_mut().zip(px) {
+                    *d = ((c as u32 * k + *d as u32 * (255 - k) + 127) / 255) as u8;
+                }
+            }
+            for d in row[a * 4..b * 4].chunks_exact_mut(4) {
+                d.copy_from_slice(&px);
+            }
         }
     }
 
@@ -313,16 +412,51 @@ impl<'a> Canvas<'a> {
 
     /// Ícone 24x24 em traço, a partir de um caminho SVG.
     pub fn icon(&mut self, svg: &str, x: f32, y: f32, size: f32, hex: u32) {
-        let Some(p) = Self::svg(svg) else { return };
-        let st = Stroke {
-            width: 1.7,
-            line_cap: LineCap::Round,
-            line_join: LineJoin::Round,
-            ..Default::default()
-        };
         let k = self.s * size / 24.0;
-        let t = Transform::from_row(k, 0.0, 0.0, k, x * self.s, y * self.s);
-        self.pm.stroke_path(&p, &Self::paint(hex), &st, t, None);
+        let ((left, fx), (top, fy)) = (quarter(x * self.s), quarter(y * self.s));
+        let stamp = cached(Shape::Icon(svg.into(), k.to_bits(), fx, fy), || {
+            // Folga à volta para a grossura do traço
+            let edge = (k * 2.0).ceil() + 1.0;
+            let side = (k * 24.0 + edge * 2.0).ceil() as u32 + 1;
+            let mut pm = Pixmap::new(side, side).expect("tamanho inválido");
+            if let Some(p) = Self::svg(svg) {
+                let st = Stroke { width: 1.7, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Default::default() };
+                let t = Transform::from_row(k, 0.0, 0.0, k, edge + fx as f32 / 4.0, edge + fy as f32 / 4.0);
+                pm.stroke_path(&p, &Self::paint(0xff_ffff | crate::theme::FIXED), &st, t, None);
+            }
+            Stamp { left: -edge as i32, top: -edge as i32, w: side as usize, cover: pm.data().chunks_exact(4).map(|p| p[3]).collect() }
+        });
+        self.stamp(&stamp, left, top, hex);
+    }
+
+    /// Cola uma forma com a cor `hex`.
+    fn stamp(&mut self, f: &Stamp, x: i32, y: i32, hex: u32) {
+        let hex = crate::theme::map(hex);
+        let rgb = [hex as u8, (hex >> 8) as u8, (hex >> 16) as u8];
+        let (pw, ph) = (self.pm.width() as i32, self.pm.height() as i32);
+        let (x, y) = (x + f.left, y + f.top);
+        let (from, to) = ((-x).max(0), (f.w as i32).min(pw - x));
+        if from >= to {
+            return;
+        }
+        let data = self.pm.data_mut();
+        for (r, row) in f.cover.chunks_exact(f.w).enumerate() {
+            let gy = y + r as i32;
+            if gy < 0 || gy >= ph {
+                continue;
+            }
+            let o = ((gy * pw + x + from) * 4) as usize;
+            for (d, &a) in data[o..].chunks_exact_mut(4).zip(&row[from as usize..to as usize]) {
+                if a == 0 {
+                    continue;
+                }
+                let a = a as u32;
+                for k in 0..3 {
+                    d[k] = ((rgb[k] as u32 * a + d[k] as u32 * (255 - a) + 127) / 255) as u8;
+                }
+                d[3] = (a + d[3] as u32 * (255 - a) / 255) as u8;
+            }
+        }
     }
 
     /// Texto centrado na vertical em `cy`. `align`: 0 esquerda, 0.5 centro, 1 direita.
@@ -342,33 +476,53 @@ impl<'a> Canvas<'a> {
         // PxScale mede a altura da linha; o CSS mede o "em"
         let scale = PxScale::from(px * font.height_unscaled() / font.units_per_em().unwrap_or(1000.0));
         let scaled = font.as_scaled(scale);
-        let advance = |c: char| scaled.h_advance(font.glyph_id(c)) + spacing * self.s;
+        let space = spacing * self.s;
+        let advance = |c: char| scaled.h_advance(font.glyph_id(c)) + space;
         let mut pen = x * self.s - t.chars().map(advance).sum::<f32>() * align;
         // 0.727: altura das maiúsculas na Inter
         let base = (cy * self.s + px * 0.727 / 2.0).round();
-        let hex = crate::theme::map(hex);
-        let rgb = [hex as u8, (hex >> 8) as u8, (hex >> 16) as u8];
-        let (pw, ph) = (self.pm.width() as i32, self.pm.height() as i32);
-        let data = self.pm.data_mut();
         for c in t.chars() {
-            let glyph = font.glyph_id(c).with_scale_and_position(scale, point(pen, base));
+            let id = font.glyph_id(c);
+            let (left, frac) = quarter(pen);
             pen += advance(c);
-            let Some(shape) = font.outline_glyph(glyph) else { continue };
-            let b = shape.px_bounds();
-            let (left, top) = (b.min.x as i32, b.min.y as i32);
-            shape.draw(|gx, gy, cover| {
-                let (gx, gy) = (left + gx as i32, top + gy as i32);
-                if gx < 0 || gy < 0 || gx >= pw || gy >= ph {
-                    return;
-                }
-                let a = (cover.clamp(0.0, 1.0) * 255.0) as u32;
-                let o = ((gy * pw + gx) * 4) as usize;
-                for k in 0..3 {
-                    let d = data[o + k] as u32;
-                    data[o + k] = ((rgb[k] as u32 * a + d * (255 - a) + 127) / 255) as u8;
-                }
-                data[o + 3] = (a + data[o + 3] as u32 * (255 - a) / 255) as u8;
+            let stamp = cached(Shape::Glyph(w as u8, id.0, px.to_bits(), frac), || {
+                let Some(shape) = font.outline_glyph(id.with_scale_and_position(scale, point(frac as f32 / 4.0, 0.0))) else {
+                    return Stamp { left: 0, top: 0, w: 1, cover: vec![] };
+                };
+                let b = shape.px_bounds();
+                let w = b.width() as usize;
+                let mut cover = vec![0; w * b.height() as usize];
+                shape.draw(|x, y, k| {
+                    if let Some(c) = cover.get_mut(y as usize * w + x as usize) {
+                        *c = (k.clamp(0.0, 1.0) * 255.0) as u8;
+                    }
+                });
+                Stamp { left: b.min.x as i32, top: b.min.y as i32, w: w.max(1), cover }
             });
+            self.stamp(&stamp, left, base as i32, hex);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cartao_direto_igual_ao_geral() {
+        let fonts = Fonts::load();
+        for (x, y, w, h, r) in [(16.0, 20.3, 200.0, 60.0, 22.0), (-30.0, -8.0, 90.0, 70.0, 26.0), (100.2, 40.7, 40.0, 40.0, 20.0), (5.0, 90.0, 20.0, 4.0, 2.0), (50.0, 10.0, 90.0, 50.0, 0.0)] {
+            let mut a = Canvas::new(620, 340, 2.77, &fonts);
+            a.fill(0x101116 | crate::theme::FIXED);
+            let mut b = Canvas::new(620, 340, 2.77, &fonts);
+            b.fill(0x101116 | crate::theme::FIXED);
+            let hex = 0xe8e4d8 | crate::theme::FIXED;
+            a.slab(x, y, w, h, r, hex);
+            let p = Canvas::rounded(x, y, w, h, r).unwrap();
+            b.pm.fill_path(&p, &Canvas::paint(hex), FillRule::Winding, Transform::from_scale(2.77, 2.77), None);
+            let worst = a.pm.data().iter().zip(b.pm.data()).map(|(p, q)| p.abs_diff(*q)).max().unwrap();
+            // O geral suaviza a borda em poucos degraus: aí diferem um pouco
+            assert!(worst < 56, "{x} {y} {w} {h} {r}: pior {worst}");
         }
     }
 }

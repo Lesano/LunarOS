@@ -144,6 +144,11 @@ impl Keyboard {
         self.keys().into_iter().map(move |k| (k.0, [k.1 - 2.5, top + k.2 - GAP / 2.0, k.3 + 5.0, k.4 + GAP]))
     }
 
+    /// Rectângulo da tecla debaixo do ponto.
+    pub fn spot(&self, p: (f32, f32), h: f32) -> Option<[f32; 4]> {
+        self.zones(h).map(|z| z.1).find(|z| inside(p, z[0], z[1], z[2], z[3]))
+    }
+
     /// Tecla debaixo do ponto; os intervalos contam para a mais próxima.
     pub fn hit(&self, p: (f32, f32), h: f32) -> Option<Key> {
         let y = p.1 - self.top(h);

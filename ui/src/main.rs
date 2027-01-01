@@ -13,6 +13,8 @@ mod charm;
 mod display;
 mod draw;
 mod face;
+mod files;
+mod gallery;
 mod hardware;
 mod home;
 mod hw;
@@ -24,6 +26,7 @@ mod keyboard;
 mod lang;
 mod look;
 mod panel;
+mod picture;
 mod pin;
 mod pool;
 mod recents;
@@ -47,7 +50,7 @@ use input::Event;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use apps::Act;
-use spring::{mix, Spring};
+use spring::{mix, Glide, Spring};
 use tiny_skia::Pixmap;
 
 const BG: u32 = 0x08090c;
@@ -59,7 +62,6 @@ const LINE: u32 = 0x2c2d33;
 const GRIP: u32 = 0x6b6c75;
 
 const ANIM: f32 = 0.32;
-const UNLOCK: f32 = 0.5;
 /// Apagar e acender o ecrã
 const CLOSE: f32 = 0.4;
 /// Quadros pretos antes de apagar a luz, para o painel mostrar o fim
@@ -82,7 +84,7 @@ const RESCAN: Duration = Duration::from_secs(2);
 /// 60 quadros por segundo
 const FRAME: Duration = Duration::from_micros(16_600);
 
-const APPS: [(&str, &str); 12] = [
+const APPS: [(&str, &str); 13] = [
     ("Telefone", "M5 3h4l2 5-2.5 1.5a11 11 0 0 0 6 6L16 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 5a2 2 0 0 1 2-2z"),
     ("Mensagens", "M3 6h18v12H3zM3 7l9 7 9-7"),
     ("Câmara", "M3 8h4l2-3h6l2 3h4v11H3zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"),
@@ -95,6 +97,7 @@ const APPS: [(&str, &str); 12] = [
     ("Terminal", "M3 5h18v14H3zM7 10l3 2.5L7 15M12.5 15H17"),
     ("Definições", "M4 7h9M17 7h3M4 17h3M11 17h9M15 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM9 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"),
     ("Calculadora", "M6 3h12v18H6zM9 7h6M9 12h.1M12 12h.1M15 12h.1M9 16h.1M12 16h.1M15 16h.1"),
+    ("Ficheiros", "M3 6h6l2 2.500h10V19H3zM3 11h18"),
 ];
 const EDIT_ICON: &str = "M4 20l1-4L16 5l3 3L8 19zM13.500 7.500l3 3";
 const WIFI_ICON: &str = "M2 9a15 15 0 0 1 20 0M6 13.5a9 9 0 0 1 12 0M10 18a3 3 0 0 1 4 0";
@@ -121,6 +124,8 @@ const HOLD_TIME: f32 = 0.6;
 /// Ecrã apagado há este tempo: o telemóvel dorme. E, a dormir, de quanto em
 /// quanto tempo acorda para ver a bateria
 const NAP: Duration = Duration::from_secs(20);
+/// O som mais comprido e a saída a fechar-se, com folga
+const SOUNDING: Duration = Duration::from_secs(7);
 const NAP_CHECK: u64 = 1800;
 /// A dormir, desliga-se com esta carga em vez de a gastar até ao fim
 const NAP_LOW: u8 = 15;
@@ -129,12 +134,14 @@ const DIM: Duration = Duration::from_secs(4);
 /// Com um aparelho ligado, o símbolo ganha um ponto de cada lado
 const BT_LINKED: &str = "M7 7.500l10 9L12 21V3l5 4.500-10 9M3.500 12v.1M20.500 12v.1";
 
+const GALLERY: usize = 4;
 const NOTES: usize = 5;
 const CALENDAR: usize = 6;
 const CLOCK: usize = 8;
 const TERMINAL: usize = 9;
 const SETTINGS: usize = 10;
 const CALC: usize = 11;
+const FILES: usize = 12;
 /// Ecrã do Wi-Fi: usa a janela das apps, mas não está na lista
 const WIFI: usize = APPS.len();
 const BT: usize = WIFI + 1;
@@ -175,7 +182,6 @@ const MENU: f32 = 0.45;
 const SWAP: f32 = 0.22;
 
 /// Painel deslizante: pos 0 é fechado, 1 é aberto.
-#[derive(Default)]
 struct Panel {
     pos: f32,
     open: bool,
@@ -183,41 +189,79 @@ struct Panel {
     up: bool,
     /// É o menu de desligar, que aparece com calma
     calm: bool,
-    anim: Option<(f32, Instant)>,
+    /// De onde partiu e há quanto tempo
+    anim: Option<(f32, f32)>,
+    flow: Glide,
+}
+
+impl Default for Panel {
+    fn default() -> Self {
+        Self { pos: 0.0, open: false, up: false, calm: false, anim: None, flow: Glide::new(20.0, 0.001) }
+    }
 }
 
 impl Panel {
     fn go(&mut self, open: bool) {
         self.open = open;
-        self.anim = Some((self.pos, Instant::now()));
+        self.anim = Some((self.pos, 0.0));
+        self.flow.x = self.pos;
+        self.flow.pace = if self.up { 14.0 } else { 20.0 };
+        self.flow.go(open as u8 as f32);
     }
     fn drag(&mut self, pos: f32) {
         self.anim = None;
         self.pos = pos.clamp(0.0, 1.0);
+        // Encostado a uma ponta está parado, e não lançado
+        if pos <= 0.0 || pos >= 1.0 { self.flow.set(self.pos) } else { self.flow.hold(self.pos) }
     }
     /// Avança a animação; devolve se algo mudou.
     fn tick(&mut self) -> bool {
-        let Some((from, start)) = self.anim else { return false };
-        let t = start.elapsed().as_secs_f32() / if self.up { UNLOCK } else if self.calm { MENU } else { ANIM };
-        let to = if self.open { 1.0 } else { 0.0 };
-        if t >= 1.0 {
-            self.pos = to;
-            self.anim = None;
-        } else {
+        let Some((from, t)) = &mut self.anim else { return false };
+        if self.calm {
             // O menu tem a sua própria suavidade, botão a botão
-            self.pos = from + (to - from) * if self.calm { t } else { ease(t) };
+            *t += spring::dt() / MENU;
+            self.pos = *from + (self.open as u8 as f32 - *from) * t.min(1.0);
+            if *t >= 1.0 {
+                self.anim = None;
+            }
+            return true;
+        }
+        self.flow.tick(spring::dt());
+        self.pos = self.flow.x.clamp(0.0, 1.0);
+        if !self.flow.moving {
+            self.anim = None;
         }
         true
     }
 }
+
+/// Formas de sair do sistema, pela ordem dos botões do menu.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Exit {
+    Off,
+    Restart,
+    Recovery,
+    Fastboot,
+    /// Só a interface: o init volta a abri-la
+    Interface,
+}
+
+/// Botões do menu de desligar: os dois primeiros grandes, os outros por baixo.
+const EXITS: [(Exit, &str, &str); 5] = [
+    (Exit::Off, "Desligar", "M12 3v9M6.5 6.5a8 8 0 1 0 11 0"),
+    (Exit::Restart, "Reiniciar", "M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5"),
+    (Exit::Recovery, "Recovery", "M14.7 6.3a4 4 0 0 0-5.4 5.1L4 16.7 7.3 20l5.3-5.3a4 4 0 0 0 5.1-5.4l-2.6 2.6-2.4-.6-.6-2.4z"),
+    (Exit::Fastboot, "Fastboot", "M13 3L5 14h6l-1 7 8-11h-6z"),
+    (Exit::Interface, "Interface", "M4 5h16v14H4zM4 9.5h16"),
+];
 
 /// Ecrã da lua: ao arrancar cresce, ao desligar ou reiniciar mingua.
 struct Splash {
     /// Tempo da animação: só avança entre quadros, e nunca aos saltos
     t: f32,
     last: Instant,
-    /// Ao terminar: None abre o sistema, Some é o comando de reboot
-    end: Option<libc::c_int>,
+    /// Ao terminar: None abre o sistema, Some sai dele
+    end: Option<Exit>,
     /// Lugar em boot::STYLES; só se sabe depois de ler as definições
     style: u8,
 }
@@ -227,7 +271,7 @@ impl Splash {
     const H: f32 = 260.0;
     /// A partir daqui a lua está cheia e nada se mexe, até ao fade
     const FULL: f32 = boot::FULL;
-    fn new(end: Option<libc::c_int>) -> Self {
+    fn new(end: Option<Exit>) -> Self {
         Self { t: 0.0, last: Instant::now(), end, style: if end.is_some() { 0 } else { boot::BLANK } }
     }
     fn step(&mut self) {
@@ -304,8 +348,8 @@ enum Hit {
     Scrim,
     /// Ecrã de bloqueio: deslizar para cima desbloqueia
     Lock,
-    PowerOff,
-    Restart,
+    /// Botão do menu de desligar, pelo lugar em EXITS
+    Exit(usize),
     MenuScrim,
 }
 
@@ -417,6 +461,14 @@ fn short(t: &str, max: usize) -> String {
     if t.chars().count() > max { t.chars().take(max - 1).chain(['…']).collect() } else { t.into() }
 }
 
+/// Nome de uma captura: a data e a hora.
+fn stamp_name() -> String {
+    let now = unsafe { libc::time(std::ptr::null_mut()) };
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&now, &mut tm) };
+    format!("{}-{:02}-{:02} {:02}.{:02}.{:02}.png", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
+}
+
 /// Guarda o ecrã em /tmp/ecra, a um terço do tamanho.
 fn save_shot(full_w: usize, full_h: usize, paint: impl Fn(usize, &mut [u8])) -> std::io::Result<()> {
     let (w, h) = (full_w / 3, full_h / 3);
@@ -506,20 +558,74 @@ enum Way {
     Fade,
 }
 
-/// Troca de página dentro das definições e da preparação.
+/// Letra ampliada por cima da tecla em que o dedo está, que a tapa.
+struct Bubble {
+    layer: Pixmap,
+    /// Canto de cima, em pontos do ecrã
+    x: isize,
+    y: isize,
+    show: Glide,
+    since: Instant,
+    down: bool,
+}
+
+impl Bubble {
+    const W: f32 = 50.0;
+    const H: f32 = 58.0;
+    /// Num toque muito rápido ainda se vê durante este tempo
+    const LEAST: Duration = Duration::from_millis(90);
+
+    fn tick(&mut self) -> bool {
+        if !self.down && self.show.x >= 1.0 && self.since.elapsed() > Self::LEAST {
+            self.show.pace = 26.0;
+            self.show.go(0.0);
+        }
+        self.show.tick(spring::dt())
+    }
+
+    fn over(&self) -> bool {
+        !self.down && !self.show.moving && self.show.x <= 0.0
+    }
+}
+
+/// Tecla do teclado do ecrã, seja de que app for.
+fn typed_key(hit: Hit) -> Option<keyboard::Key> {
+    match hit {
+        Hit::Wifi(wifi::Key::Board(k)) | Hit::Term(terminal::Zone::Key(k)) | Hit::App(Act::Key(k)) | Hit::FindKey(k) => Some(k),
+        _ => None,
+    }
+}
+
+/// Como desfazer um "voltar" que o dedo só espreitou.
+enum Undo {
+    Step(settings::Step),
+    /// Volta ao Wi-Fi ou ao Bluetooth
+    Hop(usize),
+    Wifi(wifi::Place),
+    Files((files::Page, f32)),
+}
+
+/// Troca de página dentro de uma app.
 struct Turn {
     old: Pixmap,
     way: Way,
-    /// Conta só depois de a página nova estar desenhada
-    start: Option<Instant>,
-    /// Já com a suavização, de 0 a 1
-    k: f32,
+    /// De 0 a 1: leva-a o dedo ou, largada, desliza sozinha
+    flow: Glide,
     /// Quanto anda a página de trás: na preparação vão lado a lado
     depth: f32,
+    app: usize,
+    /// O dedo ainda a segura
+    held: bool,
+    /// Se não chegar ao fim, volta-se atrás assim
+    undo: Option<Undo>,
 }
 
 impl Turn {
-    const TIME: f32 = 0.3;
+    fn new(old: Pixmap, way: Way, depth: f32, app: usize) -> Self {
+        let mut flow = Glide::new(20.0, 0.001);
+        flow.go(1.0);
+        Self { old, way, flow, depth, app, held: false, undo: None }
+    }
 
     /// Linha `y` das duas páginas. Só copia, para nunca faltar tempo.
     fn row(&self, y: usize, dst: &mut [u8], new: &Pixmap) {
@@ -528,10 +634,10 @@ impl Turn {
         let (back, front, k) = match self.way {
             Way::Fade => {
                 dst.copy_from_slice(old);
-                return blend(dst, new, (self.k * 256.0) as u16);
+                return blend(dst, new, (self.flow.x * 256.0) as u16);
             }
-            Way::Ahead => (old, new, self.k),
-            Way::Back => (new, old, 1.0 - self.k),
+            Way::Ahead => (old, new, self.flow.x),
+            Way::Back => (new, old, 1.0 - self.flow.x),
         };
         let cols = (row / 4) as f32;
         // Onde começa a página da frente, e quanto já fugiu a de trás
@@ -681,6 +787,8 @@ struct Ui {
     rubbed: ((f32, f32), Instant),
     app: usize,
     on: [bool; panel::COUNT],
+    /// Quando tirar a captura pedida
+    shot: Option<Instant>,
     bright: f32,
     clock: Clock,
     battery: Option<(u8, bool)>,
@@ -719,6 +827,10 @@ struct Ui {
     notes: apps::Notes,
     calendar: apps::Calendar,
     calc: apps::Calc,
+    files: files::Files,
+    gallery: gallery::Gallery,
+    /// Quando se viu se há fotografias novas
+    looked: Instant,
     /// O que se pode tocar na app aberta
     zones: apps::Zones,
     /// PIN no bloqueio: pos é a opacidade
@@ -735,6 +847,8 @@ struct Ui {
     drowsy: bool,
     /// Quando pode dormir de vez, com o ecrã apagado
     nap_at: Instant,
+    /// Último som pedido: dormir a meio dele estraga o som até reiniciar
+    sounded: std::sync::Mutex<Instant>,
     /// Dormiu desde a última vez que se acendeu
     napped: bool,
     /// Círculo que segue o dedo no bloqueio: centro, raio e opacidade
@@ -761,6 +875,8 @@ struct Ui {
     volume: i32,
     /// Botão de volume premido: subir ou descer, e quando repete
     volume_key: Option<(bool, Instant)>,
+    /// Volume antes de se carregar na tecla
+    volume_was: i32,
     /// Menu do botão de ligar: pos é a opacidade
     menu: Panel,
     /// Botão do menu já tocado uma vez, à espera de confirmação
@@ -786,6 +902,17 @@ struct Ui {
     menu_l: Option<Pixmap>,
     /// Como o menu estava antes de pedir a confirmação, e desde quando troca
     menu_was: Option<(Pixmap, Instant)>,
+    /// Como estava a app antes do último toque, e quantas páginas para dentro
+    before: Option<(Pixmap, u8)>,
+    /// A janela encolhe-se com o dedo que entrou pelo lado
+    leaning: bool,
+    bubble: Option<Bubble>,
+    /// Saída escolhida no menu com o ecrã bloqueado, à espera do código
+    leaving: Option<Exit>,
+    /// O cofre a abrir-se com o código do bloqueio
+    opening: Option<pin::Job>,
+    /// O cofre a fechar-se com um código que já existia
+    sealing: Option<pin::Job>,
     /// Quanto da troca já passou, neste quadro
     swap: f32,
     splash: Option<Splash>,
@@ -813,6 +940,7 @@ impl Ui {
             app: 0,
             // O primeiro (Wi-Fi) vem do serviço
             on: [false; panel::COUNT],
+            shot: None,
             bright: 0.7,
             clock: clock(),
             battery: None,
@@ -844,6 +972,9 @@ impl Ui {
             notes: apps::Notes::default(),
             calendar: apps::Calendar::default(),
             calc: apps::Calc::default(),
+            files: files::Files::default(),
+            gallery: gallery::Gallery::default(),
+            looked: Instant::now(),
             zones: Vec::new(),
             pad: Panel::default(),
             pad_l: None,
@@ -854,6 +985,7 @@ impl Ui {
             lock_at: None,
             drowsy: false,
             nap_at: Instant::now(),
+            sounded: std::sync::Mutex::new(Instant::now()),
             napped: false,
             ring: None,
             spark: spark::Spark::new(),
@@ -872,6 +1004,7 @@ impl Ui {
             look: Look::new(),
             volume: VOLUME_STEPS / 2,
             volume_key: None,
+            volume_was: 0,
             menu: Panel { calm: true, ..Default::default() },
             armed: None,
             power: None,
@@ -887,6 +1020,12 @@ impl Ui {
             bars: None,
             menu_l: None,
             menu_was: None,
+            before: None,
+            leaning: false,
+            bubble: None,
+            leaving: None,
+            opening: None,
+            sealing: None,
             swap: 1.0,
             splash: None,
             splash_l: None,
@@ -899,8 +1038,14 @@ impl Ui {
 
     // --- Posições -------------------------------------------------------
 
-    fn menu_tile(&self, i: usize) -> (f32, f32, f32) {
-        cell(i, 2, 55.0, self.h / 2.0 - 64.0, 128.0, 12.0)
+    /// Lugar de um botão do menu de desligar: x, y, largura e altura.
+    fn menu_tile(&self, i: usize) -> (f32, f32, f32, f32) {
+        let mid = self.h / 2.0;
+        let ((x, y, w), h) = match i.checked_sub(2) {
+            None => (cell(i, 2, 55.0, mid - 64.0, 128.0, 12.0), 128.0),
+            Some(i) => (cell(i, 3, 55.0, mid + 76.0, 92.0, 12.0), 92.0),
+        };
+        (x, y, w, h)
     }
     fn drawer_app(i: usize) -> (f32, f32, f32) {
         cell(i, 3, 16.0, 117.0, 96.0, 8.0)
@@ -911,7 +1056,7 @@ impl Ui {
     fn animate_icons(&mut self) -> bool {
         let st = &self.wifi.status;
         // O que as definições já sabem não se guarda duas vezes
-        (self.on[panel::SOUND], self.on[panel::LIGHT]) = (self.prefs.mode != 0, self.prefs.light);
+        (self.on[panel::SOUND], self.on[panel::LIGHT], self.on[panel::BUZZ]) = (self.prefs.mode != 0, self.prefs.light, self.prefs.vibrate);
         let mut stale = false;
         let look = &mut self.look;
         let joining = st.joining();
@@ -1097,6 +1242,8 @@ impl Ui {
             NOTES => self.notes.draw(&mut v),
             CALENDAR => self.calendar.draw(&mut v),
             CALC => self.calc.draw(&mut v),
+            FILES => self.files.draw(&mut v),
+            GALLERY => self.gallery.draw(&mut v),
             BT => self.bt.draw(&mut v, self.prefs.keys),
             SETTINGS => {
                 self.prefs_app.network = self.wifi.status.connected().map(String::from);
@@ -1109,7 +1256,7 @@ impl Ui {
                 apps::title(&mut v, APPS[app].0);
                 let why = match app {
                     0 | 1 => "Precisa da rede móvel, que ainda não funciona",
-                    2 | 4 => "Precisa da câmara, que ainda não funciona",
+                    2 => "Precisa da câmara, que ainda não funciona",
                     3 => "Precisa do som, que ainda não funciona",
                     _ => "Ainda não está feito",
                 };
@@ -1120,6 +1267,7 @@ impl Ui {
         let keyboard = match self.app {
             NOTES => self.notes.keyboard(),
             CALENDAR => self.calendar.keyboard(),
+            FILES => self.files.keyboard(),
             _ => None,
         };
         if let Some(k) = keyboard {
@@ -1140,6 +1288,8 @@ impl Ui {
         self.pad_zones.clear();
         let y = self.h / 2.0 - 170.0;
         let title = match self.pin.kind {
+            _ if self.leaving == Some(Exit::Off) => "Código para desligar",
+            _ if self.leaving.is_some() => "Código para reiniciar",
             pin::KNOCK => "Toca o teu código",
             pin::PATTERN => "Faz o teu desenho",
             _ => "Escreve o PIN",
@@ -1188,6 +1338,7 @@ impl Ui {
         sheet.next = 0;
         let layer = std::mem::replace(&mut sheet.layer, Pixmap::new(1, 1).expect("folha"));
         let mut c = Canvas::reuse(layer, self.s, &self.fonts);
+        let charge = self.battery.map_or("?".into(), |b| format!("{}%", b.0));
         for (&(id, _), place) in self.prefs.panel.iter().zip(panel::places(&self.prefs.panel, panel::tiles_top(&self.prefs))) {
             let i = id as usize;
             let on = if i == 0 { self.wifi.status.on } else { self.on[i] };
@@ -1206,6 +1357,11 @@ impl Ui {
                 (panel::MOBILE, _) => "Ainda não há",
                 (panel::SOUND, _) => ["Ligado", "Só vibração", "Tudo calado"][self.prefs.mode as usize],
                 (panel::LOCK, _) => "Apaga o ecrã",
+                (panel::NET, _) => "Wi-Fi e Bluetooth",
+                (panel::SHOT, _) => "Guarda em Imagens",
+                (panel::POWER, _) => "Abre o menu",
+                (panel::BATTERY, _) => &charge,
+                (panel::FILES.., _) => "Abrir",
                 (_, true) => "Ligado",
                 _ => "Desligado",
             };
@@ -1256,7 +1412,7 @@ impl Ui {
         const FG: u32 = crate::FG | theme::FIXED;
         c.fill(BG);
         let t = sp.t;
-        let Some(cmd) = sp.end else {
+        let Some(exit) = sp.end else {
             boot::draw(&mut c, sp.style, t);
             return c.pm;
         };
@@ -1265,7 +1421,7 @@ impl Ui {
             let x = x.clamp(0.0, 1.0);
             x * x * (3.0 - 2.0 * x)
         };
-        let text = if cmd == libc::LINUX_REBOOT_CMD_RESTART { "A reiniciar" } else { "A desligar" };
+        let text = if exit == Exit::Off { "A desligar" } else { "A reiniciar" };
         // O ecrã fecha-se até ser a lua cheia, que depois mingua
         let (lit, show) = (1.0 - smooth((t - 1.0) / 1.1), smooth((t - 0.75) / 0.35));
         c.moon(195.0, 80.0, 60.0, lit, 0x17181e | theme::FIXED, FG);
@@ -1274,20 +1430,21 @@ impl Ui {
     }
 
     fn draw_menu(&self) -> Pixmap {
-        const ITEMS: [(&str, &str); 2] = [
-            ("Desligar", "M12 3v9M6.5 6.5a8 8 0 1 0 11 0"),
-            ("Reiniciar", "M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5"),
-        ];
         let mut c = Canvas::new(self.w, self.hpx, self.s, &self.fonts);
-        for (i, (name, icon)) in ITEMS.iter().enumerate() {
-            let (x, y, w) = self.menu_tile(i);
+        for (i, (_, name, icon)) in EXITS.iter().enumerate() {
+            let (x, y, w, h) = self.menu_tile(i);
             let armed = self.armed == Some(i);
             let (bg, fg) = if armed { (FG, BG) } else { (0x24252c, FG) };
-            c.rect(x, y, w, 128.0, 28.0, bg);
-            c.icon(icon, x + w / 2.0 - 16.0, y + if armed { 24.0 } else { 30.0 }, 32.0, fg);
-            c.text(name, x + w / 2.0, y + if armed { 80.0 } else { 92.0 }, 0.5, 15.0, SemiBold, 0.0, fg);
+            // Raio, ícone, letra, e onde fica cada coisa sem e com a confirmação
+            let big = h > 100.0;
+            let (r, size, text, rest, ask) = if big { (28.0, 32.0, 15.0, (30.0, 92.0), (24.0, 80.0)) } else { (24.0, 24.0, 13.0, (20.0, 64.0), (13.0, 53.0)) };
+            let (top, base) = if armed { ask } else { rest };
+            c.rect(x, y, w, h, r, bg);
+            c.icon(icon, x + (w - size) / 2.0, y + top, size, fg);
+            c.text(name, x + w / 2.0, y + base, 0.5, text, SemiBold, 0.0, fg);
             if armed {
-                c.text("Toca outra vez", x + w / 2.0, y + 101.0, 0.5, 12.0, Regular, 0.0, 0x4a4840);
+                let (down, size) = if big { (21.0, 12.0) } else { (18.0, 10.5) };
+                c.text("Toca outra vez", x + w / 2.0, y + base + down, 0.5, size, Regular, 0.0, 0x4a4840);
             }
         }
         c.pm
@@ -1369,9 +1526,18 @@ impl Ui {
                 Some(l) if self.app == TERMINAL => self.term.render(l, false, &self.fonts),
                 Some(_) => {}
             }
-            if let Some(t) = &mut self.turn {
-                t.start.get_or_insert_with(Instant::now);
+            // Só depois de desenhada se sabe se a página é outra
+            if let Some((old, had)) = self.before.take() {
+                let has = self.depth();
+                if has != had && self.win.covers() && self.turn.is_none() {
+                    self.turn = Some(Turn::new(old, if has > had { Way::Ahead } else { Way::Back }, 0.3, self.app));
+                } else {
+                    self.spare = Some(old);
+                }
             }
+        }
+        if self.app == GALLERY && self.win.pos > 0.0 {
+            self.gallery.film();
         }
         if self.qs.pos > 0.0 && self.qs_l.is_none() {
             self.draw_qs();
@@ -1541,6 +1707,15 @@ impl Ui {
             over(&mut dst[x..x + n], &left.data()[y * n..(y + 1) * n], ((1.0 - self.lock.pos).clamp(0.0, 1.0) * 256.0) as u32);
         }
         self.carry_row(y, dst);
+        if let Some(b) = &self.bubble {
+            // Sobe um nada enquanto aparece
+            let top = b.y + ((1.0 - b.show.x) * 8.0 * self.s) as isize;
+            let (r, n) = (y as isize - top, b.layer.width() as usize * 4);
+            if r >= 0 && r < b.layer.height() as isize {
+                let x = b.x as usize * 4;
+                lay(&mut dst[x..x + n], &b.layer.data()[r as usize * n..(r as usize + 1) * n], (b.show.x.clamp(0.0, 1.0) * 256.0) as u16);
+            }
+        }
         self.back.paint(y, dst, self.s);
         if let Some(l) = self.island.layer.as_ref().filter(|l| y < l.height() as usize) {
             over(dst, &l.data()[y * dst.len()..(y + 1) * dst.len()], 256);
@@ -1550,18 +1725,20 @@ impl Ui {
             for d in dst.iter_mut() {
                 *d = ((*d as u16 * keep) >> 8) as u8;
             }
-            // Só as linhas dos botões têm conteúdo. Cada um surge a subir um
-            // pouco, o segundo logo a seguir ao primeiro
-            let half = (66.0 * self.s) as usize;
+            // Só os botões têm conteúdo. Cada um surge a subir um pouco, logo a
+            // seguir ao anterior
+            const LATE: f32 = 0.18;
             let n = dst.len();
-            for i in 0..2 {
-                let p = (self.menu.pos * 1.4 - 0.4 * i as f32).clamp(0.0, 1.0);
+            for i in 0..EXITS.len() {
+                let p = (self.menu.pos * (1.0 + LATE * (EXITS.len() - 1) as f32) - LATE * i as f32).clamp(0.0, 1.0);
                 let k = p * p * (3.0 - 2.0 * p);
                 let Some(from) = y.checked_sub(((1.0 - k) * 26.0 * self.s) as usize) else { continue };
-                if k <= 0.0 || from.abs_diff(self.hpx / 2) >= half {
+                let (x, top, w, h) = self.menu_tile(i);
+                let px = |v: f32| (v * self.s) as usize;
+                if k <= 0.0 || !(px(top - 2.0)..px(top + h + 2.0)).contains(&from) {
                     continue;
                 }
-                let (a, b) = if i == 0 { (0, n / 8 * 4) } else { (n / 8 * 4, n) };
+                let (a, b) = (px(x - 2.0) * 4, (px(x + w + 2.0) * 4).min(n));
                 let row = from * n + a..from * n + b;
                 let now = &self.menu_l.as_ref().expect("camada por preparar").data()[row.clone()];
                 match &self.menu_was {
@@ -1822,10 +1999,15 @@ impl Ui {
                 if let (Some(t), Some(l)) = (&self.turn, &self.win_l) {
                     return t.row(y, dst, l);
                 }
+                // As fotografias a passar vão por cima da página
+                if self.app == GALLERY && self.gallery.row(y, dst) {
+                    return;
+                }
                 return dst.copy_from_slice(at(&self.win_l, y, row));
             }
             if self.rec.pos >= 1.0 {
                 dst.copy_from_slice(at(&self.rec_l, y, row));
+                self.recents.paint(y, dst, self.s);
                 return self.paint_win(y, dst);
             }
             if self.drawer_cover() < 1.0 {
@@ -1835,10 +2017,10 @@ impl Ui {
                 self.drawer_row(y, dst);
             }
             if self.rec.pos > 0.0 {
-                let k = (self.rec.pos * 256.0) as u32;
-                for (d, s) in dst.iter_mut().zip(at(&self.rec_l, y, row)) {
-                    *d = ((*s as u32 * k + *d as u32 * (256 - k)) >> 8) as u8;
-                }
+                let mut cards = spare(row);
+                cards.copy_from_slice(at(&self.rec_l, y, row));
+                self.recents.paint(y, &mut cards, self.s);
+                blend(dst, &cards, (self.rec.pos * 256.0) as u16);
             }
             self.paint_win(y, dst);
         };
@@ -1880,11 +2062,11 @@ impl Ui {
             })
         };
         if self.menu.open {
-            return match grid(2, 128.0, &|i| self.menu_tile(i)) {
-                Some(0) => Hit::PowerOff,
-                Some(_) => Hit::Restart,
-                None => Hit::MenuScrim,
-            };
+            let hit = (0..EXITS.len()).find(|&i| {
+                let (x, y, w, h) = self.menu_tile(i);
+                inside(p, x, y, w, h)
+            });
+            return hit.map_or(Hit::MenuScrim, Hit::Exit);
         }
         let zone = |z: &apps::Zones| z.iter().rev().find(|(r, _)| inside(p, r[0], r[1], r[2], r[3])).map(|z| z.1);
         if self.lock.open {
@@ -1986,6 +2168,8 @@ impl Ui {
             sp.style = if self.prefs.done { self.prefs.boot } else { 0 };
         }
         self.calendar.load();
+        self.notes.load();
+        wall::forget_photos();
         self.forget_all();
         // "lunar.setup=sim" mostra a preparação no QEMU; com "nao" nunca aparece
         let line = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
@@ -2024,7 +2208,7 @@ impl Ui {
             _ => Way::Back,
         };
         let depth = if self.prefs_app.guiding() { 1.0 } else { 0.3 };
-        self.turn = Some(Turn { old, way, start: None, k: 0.0, depth });
+        self.turn = Some(Turn::new(old, way, depth, self.app));
     }
 
     /// Passa das definições para o Wi-Fi ou o Bluetooth, ou de volta, como se
@@ -2035,26 +2219,150 @@ impl Ui {
         self.touched = Instant::now();
         if let Some(old) = was.filter(|_| self.win.covers() && !self.off) {
             let way = if self.page_from { Way::Ahead } else { Way::Back };
-            self.turn = Some(Turn { old, way, start: None, k: 0.0, depth: 0.3 });
+            self.turn = Some(Turn::new(old, way, 0.3, app));
         }
+    }
+
+    /// Quantas páginas para dentro da app está; 0 é a primeira.
+    fn depth(&self) -> u8 {
+        match self.app {
+            WIFI => self.wifi.depth(),
+            FILES => self.files.depth(),
+            GALLERY => self.gallery.depth(),
+            _ => self.zones.iter().any(|z| z.1 == Act::Back) as u8,
+        }
+    }
+
+    /// O dedo entrou pelo lado: a página de trás aparece já, e segue-o. Sem
+    /// página de trás é a janela que se encolhe. Largado a meio, desfaz-se.
+    fn peek(&mut self) {
+        if !self.win.open || !self.win.covers() || self.turn.is_some() || self.preparing() || self.prefs_app.changing() {
+            return;
+        }
+        let undo = match self.app {
+            SETTINGS => match self.prefs_app.peek() {
+                Some(step) => {
+                    let (was, place) = (self.win_l.take(), self.prefs_app.place());
+                    self.prefs_app.act(Act::Back, &mut self.prefs);
+                    self.turn_page(was, place);
+                    Undo::Step(step)
+                }
+                None if self.depth() > 0 => return,
+                None => return self.lean(),
+            },
+            WIFI | BT if self.page_from && (self.app == BT || self.wifi.top()) => {
+                let (app, was) = (self.app, self.win_l.take());
+                self.hop(SETTINGS, was);
+                Undo::Hop(app)
+            }
+            WIFI if self.wifi.depth() > 0 => {
+                let (was, place) = (self.win_l.take(), self.wifi.place());
+                self.wifi.act(wifi::Key::Back, Duration::ZERO);
+                self.turn = was.map(|old| Turn::new(old, Way::Back, 0.3, WIFI));
+                Undo::Wifi(place)
+            }
+            FILES if self.files.choosing() => return,
+            FILES if self.files.depth() > 0 => {
+                let was = self.win_l.take();
+                let Some(page) = self.files.peek() else { return };
+                self.turn = was.map(|old| Turn::new(old, Way::Back, 0.3, FILES));
+                Undo::Files(page)
+            }
+            _ if self.depth() > 0 => return,
+            _ => return self.lean(),
+        };
+        match &mut self.turn {
+            Some(t) => {
+                (t.held, t.undo) = (true, Some(undo));
+                t.flow.set(0.0);
+            }
+            None => self.restore(undo),
+        }
+    }
+
+    fn lean(&mut self) {
+        self.shoot();
+        // Por trás só deve estar o início
+        self.drawer.go(false);
+        self.drawer.drag(0.0);
+        self.leaning = true;
+    }
+
+    fn restore(&mut self, undo: Undo) {
+        match undo {
+            Undo::Step(s) => self.prefs_app.restore(s),
+            Undo::Hop(app) => (self.app, self.page_from) = (app, true),
+            Undo::Wifi(p) => self.wifi.restore(p),
+            Undo::Files(p) => self.files.restore(p),
+        }
+        self.win_l = None;
+    }
+
+    /// O dedo largou a página ou a janela que espreitava. Devolve se havia
+    /// alguma e já ficou tratada.
+    fn unpeek(&mut self, back: bool) -> bool {
+        if std::mem::take(&mut self.leaning) {
+            if !back && self.win.open {
+                self.win.open(self.home_rect());
+            }
+            return !back;
+        }
+        let Some(t) = self.turn.as_mut().filter(|t| t.held) else { return false };
+        t.held = false;
+        // Um puxão de volta também desiste
+        let back = back && t.flow.speed() > -0.8;
+        if back {
+            t.undo = None;
+        }
+        t.flow.go(back as u8 as f32);
+        true
     }
 
     /// Devolve se há uma troca de página a decorrer.
     fn tick_turn(&mut self) -> bool {
-        let Some(t) = &mut self.turn else { return false };
-        let x = t.start.map_or(0.0, |s| s.elapsed().as_secs_f32() / Turn::TIME);
-        t.k = ease(x.min(1.0));
-        if x >= 1.0 || self.app < WIFI && self.app != SETTINGS || !self.win.covers() || self.off {
-            self.spare = self.turn.take().map(|t| t.old);
+        // O toque pode perder-se, por exemplo ao apagar o ecrã
+        if self.press.is_none() {
+            self.unpeek(false);
         }
-        true
+        let Some(t) = &mut self.turn else { return false };
+        let moved = t.flow.tick(spring::dt());
+        if !t.held && !t.flow.moving || self.app != t.app || !self.win.covers() || self.off {
+            self.end_turn();
+            return true;
+        }
+        moved
+    }
+
+    /// Acaba já a troca de página; se era só espreitar, volta atrás.
+    fn end_turn(&mut self) {
+        let Some(t) = self.turn.take() else { return };
+        self.spare = Some(t.old);
+        if let Some(u) = t.undo {
+            self.restore(u);
+        }
     }
 
     fn app_act(&mut self, a: Act, time: Duration, at: (f32, f32)) {
-        let was = self.win_l.take();
+        let mut was = self.win_l.take();
+        let had = self.depth();
         match self.app {
             CLOCK => self.clock_app.act(a),
             CALC => self.calc.act(a),
+            FILES if a == Act::File(files::Do::Look) => {
+                if let Some(p) = self.files.picture() {
+                    self.win_l = was.take();
+                    self.launch(GALLERY, [39.0, self.h * 0.1, 312.0, self.h * 0.8, 0.0]);
+                    self.gallery.show(&p);
+                    self.win_l = None;
+                    return;
+                }
+            }
+            FILES => self.files.act(a, time),
+            GALLERY => self.gallery.act(a, time),
+            SETTINGS if a == Act::Photos => {
+                self.win_l = was.take();
+                return self.launch(GALLERY, [39.0, self.h * 0.1, 312.0, self.h * 0.8, 0.0]);
+            }
             NOTES => {
                 let fonts = &self.fonts;
                 self.notes.act(a, time, at, |c| fonts.width(c, 17.0));
@@ -2065,11 +2373,11 @@ impl Ui {
             }
             SETTINGS if a == Act::Wifi => {
                 self.wifi.open();
-                self.hop(WIFI, was);
+                self.hop(WIFI, was.take());
             }
             SETTINGS if a == Act::Bluetooth => {
                 self.bt.open();
-                self.hop(BT, was);
+                self.hop(BT, was.take());
             }
             // Na preparação as redes estão na página; só a palavra-passe e as
             // informações é que precisam do ecrã todo
@@ -2077,11 +2385,14 @@ impl Ui {
                 self.wifi.act(if let Act::Net(i) = a { wifi::Key::Net(i as usize) } else { wifi::Key::Switch }, time);
                 (self.qs_l, self.bars) = (None, None);
                 if !self.wifi.top() {
-                    self.hop(WIFI, was);
+                    self.hop(WIFI, was.take());
                 }
             }
             BT => match a {
-                Act::Back => self.leave_page(),
+                Act::Back => {
+                    self.win_l = was.take();
+                    self.leave_page();
+                }
                 Act::BtDevice(i) => self.bt.tap(i as usize),
                 Act::Layout(k) => {
                     self.prefs.keys = k;
@@ -2094,6 +2405,7 @@ impl Ui {
                 let place = self.prefs_app.place();
                 if let Act::Try(t) = a {
                     match t {
+                        hardware::NET => self.restart_net(),
                         hardware::SPEAKER => self.play("ligar-cabo"),
                         hardware::BUZZ => self.buzz.play(250),
                         _ => {
@@ -2110,7 +2422,9 @@ impl Ui {
                     Act::Mode(1) if self.prefs.mode != 1 => self.buzz.play(60),
                     _ => {}
                 }
-                if self.prefs_app.act(a, &mut self.prefs) {
+                // Só mudar de página não obriga a refazer tudo o resto
+                let same = self.prefs.text();
+                if self.prefs_app.act(a, &mut self.prefs) && self.prefs.text() != same {
                     self.prefs.save();
                     self.prefs.apply();
                     if matches!(a, Act::Lang(_) | Act::Zone(_)) {
@@ -2121,19 +2435,22 @@ impl Ui {
                 if std::mem::take(&mut self.prefs_app.wipe) {
                     // Quem apaga é o arranque seguinte, antes de abrir seja o que for
                     match std::fs::write("/data/.repor", unsafe { libc::time(std::ptr::null_mut()) }.to_string()) {
-                        Ok(()) => self.leave(libc::LINUX_REBOOT_CMD_RESTART),
+                        Ok(()) => self.leave(Exit::Restart),
                         Err(e) => eprintln!("[ui] repor: {e}"),
                     }
                 }
                 if a == Act::Next && self.prefs_app.party() {
                     self.chime(3, "ronrom");
                 }
-                self.turn_page(was, place);
+                self.turn_page(was.take(), place);
                 if self.prefs_app.choosing_net() && place != self.prefs_app.place() {
                     self.wifi.open();
                 }
             }
             _ => {}
+        }
+        if let Some(old) = was.filter(|_| self.app < WIFI && self.app != SETTINGS && self.before.is_none()) {
+            self.before = Some((old, had));
         }
     }
 
@@ -2146,9 +2463,85 @@ impl Ui {
     }
 
     fn try_code(&mut self, code: &str) {
-        let Some(h) = &self.prefs.pin else { return };
-        if self.pin.check(h, code) {
+        let Some(h) = self.prefs.pin.clone() else { return };
+        // O primeiro desbloqueio abre o cofre: demora, e noutro fio
+        if h == pin::VAULT && lunar_vault::quick(code).is_none() {
+            let code = code.to_string();
+            (self.pin.busy, self.pin.message) = (true, "A abrir…".into());
+            self.opening = Some(pin::job(move || lunar_vault::unlock(&code)));
+            return;
+        }
+        let good = pin::right(&h, code);
+        if good && h != pin::VAULT && lunar_vault::works() {
+            // Código de antes de haver cofre: passa a fechá-lo, e o resumo sai
+            // das definições
+            let (code, pad) = (code.to_string(), (self.prefs.code, code.len() as u8));
+            self.sealing = Some(pin::job(move || lunar_vault::set_code("", Some(&code), pad).map(|_| true)));
+        }
+        self.tried(good);
+    }
+
+    /// Há trabalho do cofre a decorrer?
+    fn vault_busy(&self) -> bool {
+        self.opening.is_some() || self.sealing.is_some() || self.prefs_app.changing()
+    }
+
+    /// Vê se o cofre já respondeu; devolve se há algo novo para mostrar.
+    fn check_vault(&mut self) -> bool {
+        let mut new = false;
+        if let Some(r) = self.opening.as_ref().and_then(|j| j.poll()) {
+            self.opening = None;
+            self.pin.busy = false;
+            self.pin.message.clear();
+            self.pad_l = None;
+            match r {
+                Ok(good) => {
+                    if good {
+                        // O que é do utilizador só agora se consegue ler
+                        self.calendar.load();
+        self.notes.load();
+        wall::forget_photos();
+                        self.forget_all();
+                    }
+                    self.tried(good);
+                }
+                r => {
+                    eprintln!("[ui] cofre: {r:?}");
+                    self.pin.message = "Não consegui abrir os teus dados".into();
+                }
+            }
+            new = true;
+        }
+        if let Some(r) = self.sealing.as_ref().and_then(|j| j.poll()) {
+            self.sealing = None;
+            match r {
+                Ok(_) => {
+                    self.prefs.pin = Some(pin::VAULT.into());
+                    self.prefs.save();
+                }
+                r => eprintln!("[ui] fechar o cofre: {r:?}"),
+            }
+        }
+        let (was, place) = (self.prefs_app.changing(), self.prefs_app.place());
+        if let Some(saved) = self.prefs_app.changed(&mut self.prefs).filter(|_| was) {
+            let old = self.win_l.take();
+            if saved {
+                self.prefs.save();
+                self.forget_all();
+            }
+            self.turn_page(old, place);
+            new = true;
+        }
+        new
+    }
+
+    /// O código foi confirmado, ou não.
+    fn tried(&mut self, good: bool) {
+        if self.pin.verdict(good) {
             self.pin.clear();
+            if let Some(exit) = self.leaving.take() {
+                return self.leave(exit);
+            }
             // A abertura nasce onde o dedo acabou de escrever
             if let Some(p) = &self.press {
                 self.eye = p.at;
@@ -2405,6 +2798,8 @@ impl Ui {
                 self.notes = apps::Notes::default();
             }
             CALC => self.calc = apps::Calc::default(),
+            FILES => self.files.reset(),
+            GALLERY => self.gallery.reset(),
             // O relógio não: fechar a app não pára um temporizador
             _ => {}
         }
@@ -2461,6 +2856,7 @@ impl Ui {
         if self.prefs.mode != 0 || self.volume == 0 {
             return;
         }
+        *self.sounded.lock().unwrap() = Instant::now();
         let msg = format!("{} {name}", self.volume);
         let _ = std::os::unix::net::UnixDatagram::unbound().and_then(|s| {
             s.set_nonblocking(true)?;
@@ -2506,7 +2902,7 @@ impl Ui {
             }
             // Desligar em ordem antes que a energia falte a meio de uma escrita
             if level <= 2 && hw::empty() && self.splash.is_none() {
-                self.leave(libc::LINUX_REBOOT_CMD_POWER_OFF);
+                self.leave(Exit::Off);
             }
         }
         self.battery = b;
@@ -2525,6 +2921,8 @@ impl Ui {
         match app {
             TERMINAL => self.term.open(),
             NOTES => self.notes.load(),
+            FILES => self.files.open(),
+            GALLERY => self.gallery.open(),
             CALENDAR if fresh => self.calendar.open(),
             // A preparação foi só escolher a rede: continua onde estava
             SETTINGS if fresh && !self.prefs_app.guiding() => self.prefs_app.open(),
@@ -2573,6 +2971,36 @@ impl Ui {
         let wait = if self.repeat.is_some() { 45 } else { 400 };
         self.repeat = key.repeats().then(|| (hit, Instant::now() + Duration::from_millis(wait)));
         true
+    }
+
+    /// Mostra a letra da tecla por cima do dedo.
+    fn magnify(&mut self, hit: Hit, p: (f32, f32)) {
+        use keyboard::Key;
+        self.bubble = None;
+        let Some(Key::Char(c) | Key::Accent(c)) = typed_key(hit).filter(|k| *k != Key::Char(' ')) else { return };
+        let key = match hit {
+            Hit::Wifi(_) => self.wifi.keyboard.spot(p, self.h),
+            Hit::Term(_) => self.term.keyboard.spot(p, self.h),
+            Hit::FindKey(_) => self.home.board.as_ref().and_then(|b| b.spot(p, self.h)),
+            _ => self.zones.iter().find(|z| inside(p, z.0[0], z.0[1], z.0[2], z.0[3])).map(|z| z.0),
+        };
+        let Some([x, y, w, _]) = key else { return };
+        let px = |v: f32| (v * self.s) as usize;
+        let mut pen = Canvas::new(px(Bubble::W), px(Bubble::H), self.s, &self.fonts);
+        pen.rect(0.0, 0.0, Bubble::W, Bubble::H, 16.0, 0x3a3b44);
+        pen.raw(&c.to_string(), Bubble::W / 2.0, Bubble::H / 2.0, 0.5, 30.0, SemiBold, 0.0, FG);
+        let mut show = Glide::new(45.0, 0.01);
+        // Já quase à vista no primeiro quadro: a escrever depressa não se espera
+        show.x = 0.4;
+        show.go(1.0);
+        self.bubble = Some(Bubble {
+            layer: pen.pm,
+            x: ((x + w / 2.0 - Bubble::W / 2.0).clamp(4.0, 386.0 - Bubble::W) * self.s) as isize,
+            y: ((y - Bubble::H - 4.0) * self.s) as isize,
+            show,
+            since: Instant::now(),
+            down: true,
+        });
     }
 
     /// Lê os programas do terminal; devolve se há algo novo à vista.
@@ -2674,11 +3102,14 @@ impl Ui {
         if k == wifi::Key::Back && self.wifi.top() {
             return self.leave_page();
         }
+        let had = self.depth();
         self.wifi.act(k, time);
         if self.wifi.top() && self.page_from && self.prefs_app.choosing_net() {
             return self.leave_page();
         }
-        self.win_l = None;
+        if let Some(old) = self.win_l.take().filter(|_| self.before.is_none()) {
+            self.before = Some((old, had));
+        }
         if k == wifi::Key::Switch {
             self.qs_l = None;
             self.bars = None;
@@ -2772,7 +3203,7 @@ impl Ui {
         }
         match (self.app, key) {
             (WIFI, k @ (Key::Char(_) | Key::Delete | Key::Enter)) if !self.wifi.top() => self.wifi_key(wifi::Key::Board(k), time),
-            (NOTES | CALENDAR, k @ (Key::Char(_) | Key::Delete | Key::Enter)) => self.app_act(Act::Key(k), time, (0.0, 0.0)),
+            (NOTES | CALENDAR | FILES, k @ (Key::Char(_) | Key::Delete | Key::Enter)) => self.app_act(Act::Key(k), time, (0.0, 0.0)),
             (CALC, k) => {
                 let c = match k {
                     Key::Char(c @ ('0'..='9' | '+' | ',' | '%')) => c,
@@ -2853,6 +3284,7 @@ impl Ui {
         self.qs_l = None;
         if which == 0 {
             self.bright = level;
+            self.on[panel::SUN] = false;
             self.light.set(Some(level));
         } else {
             self.volume = (level * VOLUME_STEPS as f32).round() as i32;
@@ -2860,10 +3292,22 @@ impl Ui {
     }
 
     /// Botão de ligar: um toque apaga e bloqueia, ou acende; segurar abre o menu.
+    /// Ligar e baixar o volume ao mesmo tempo: captura. Nenhum dos botões faz
+    /// depois o que costuma fazer sozinho.
+    fn both_keys(&mut self) {
+        (self.power, self.volume_key) = (None, None);
+        self.island.drop();
+        self.shot = Some(Instant::now());
+    }
+
     fn power_key(&mut self, down: bool, time: Duration) {
         if down {
             if self.off {
                 self.wake();
+            } else if self.volume_key.is_some_and(|k| !k.0) && self.closing.is_none() {
+                // O volume chegou primeiro e já tinha baixado
+                self.volume = self.volume_was;
+                self.both_keys();
             } else if self.closing.is_none() {
                 self.power = Some((Instant::now(), time));
             }
@@ -2885,10 +3329,17 @@ impl Ui {
         self.menu.go(true);
     }
 
-    /// Desligar e reiniciar pedem dois toques, para não ser sem querer.
-    fn confirm(&mut self, i: usize, cmd: libc::c_int) {
+    /// Sair do sistema pede dois toques, para não ser sem querer.
+    fn confirm(&mut self, i: usize) {
         if self.armed == Some(i) {
-            return self.leave(cmd);
+            if self.lock.open && self.prefs.pin.is_some() {
+                // Bloqueado, só quem sabe o código o tira de serviço
+                self.menu.go(false);
+                self.ready_pad();
+                self.leaving = Some(EXITS[i].0);
+                return self.pad.go(true);
+            }
+            return self.leave(EXITS[i].0);
         }
         self.armed = Some(i);
         self.menu_was = self.menu_l.take().map(|l| (l, Instant::now()));
@@ -2910,9 +3361,9 @@ impl Ui {
     /// a contar ou a correr.
     fn nap_left(&self) -> Option<Duration> {
         let quiet = self.off && self.splash.is_none() && self.press.is_none() && self.power.is_none();
-        let idle = quiet && !self.clock_app.running() && !self.wifi.status.joining() && !self.bt.joining() && !self.term.busy();
+        let idle = quiet && !self.clock_app.running() && !self.wifi.status.joining() && !self.bt.joining() && !self.term.busy() && !self.files.busy() && !self.gallery.busy();
         (idle && self.battery.is_some_and(|b| !b.1) && hw::plugged() == Some(false))
-            .then(|| self.nap_at.saturating_duration_since(Instant::now()))
+            .then(|| self.nap_at.max(*self.sounded.lock().unwrap() + SOUNDING).saturating_duration_since(Instant::now()))
     }
 
     /// Suspende o telemóvel até ao botão, ao cabo ou ao alarme.
@@ -2924,7 +3375,7 @@ impl Ui {
         self.napped |= ok;
         // Dormiu até ao alarme e está no fim: desliga em ordem e guarda o resto
         if slept.as_secs() + 60 > NAP_CHECK && hw::level().is_some_and(|l| l <= NAP_LOW) {
-            self.leave(libc::LINUX_REBOOT_CMD_POWER_OFF);
+            self.leave(Exit::Off);
         }
         // Tempo para ler a bateria e receber o botão; se falhou, insiste menos
         self.nap_at = Instant::now() + Duration::from_secs(if ok { 5 } else { 30 });
@@ -3019,20 +3470,44 @@ impl Ui {
     }
 
     /// Mostra a lua a minguar; `halt` vem no fim.
-    fn leave(&mut self, cmd: libc::c_int) {
-        self.splash = Some(Splash::new(Some(cmd)));
+    fn leave(&mut self, exit: Exit) {
+        self.splash = Some(Splash::new(Some(exit)));
     }
 
-    fn halt(&mut self, cmd: libc::c_int) {
+    fn halt(&mut self, exit: Exit) {
         self.notes.save();
+        self.files.halt();
         self.term.close();
+        if exit == Exit::Interface {
+            std::process::exit(0);
+        }
         self.light.set(None);
         unsafe {
             libc::sync();
             // Fecha os dados em ordem; sem eles montados não faz nada
             let flags = libc::MS_REMOUNT | libc::MS_RDONLY;
-            libc::mount(std::ptr::null(), c"/data".as_ptr(), std::ptr::null(), flags, std::ptr::null());
-            libc::reboot(cmd);
+            // Recusa enquanto alguém escreve: o registo do kernel é um instante
+            for _ in 0..20 {
+                if libc::mount(std::ptr::null(), c"/data".as_ptr(), std::ptr::null(), flags, std::ptr::null()) == 0
+                    || std::io::Error::last_os_error().raw_os_error() != Some(libc::EBUSY)
+                {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            match exit {
+                Exit::Off => libc::reboot(libc::LINUX_REBOOT_CMD_POWER_OFF),
+                // O bootloader lê o modo num registo do chip de energia. Onde
+                // não o houver, reinicia como de costume
+                Exit::Recovery | Exit::Fastboot => libc::syscall(
+                    libc::SYS_reboot,
+                    libc::LINUX_REBOOT_MAGIC1,
+                    libc::LINUX_REBOOT_MAGIC2,
+                    libc::LINUX_REBOOT_CMD_RESTART2,
+                    if exit == Exit::Recovery { c"recovery" } else { c"bootloader" }.as_ptr(),
+                ) as libc::c_int,
+                Exit::Restart | Exit::Interface => libc::reboot(libc::LINUX_REBOOT_CMD_RESTART),
+            };
         }
         eprintln!("[ui] não consegui desligar: {}", std::io::Error::last_os_error());
         self.light.set(Some(self.bright));
@@ -3076,7 +3551,11 @@ impl Ui {
                 self.term.drag(n * 54.0);
             }
             Event::Pointer(..) | Event::Click(..) | Event::Wheel(_) | Event::Back => {}
+            Event::Volume(false, true) if self.power.is_some() => self.both_keys(),
             Event::Volume(up, down) => {
+                if down {
+                    self.volume_was = self.volume;
+                }
                 self.volume_key = down.then(|| (up, Instant::now() + Duration::from_millis(450)));
                 if down {
                     self.change_volume(up);
@@ -3086,7 +3565,16 @@ impl Ui {
             }
             Event::Down(x, y, time) => {
                 let p = (x * 390.0, y * self.h);
+                // O que se espreitou e largou ainda ia a caminho de voltar atrás
+                if self.turn.as_ref().is_some_and(|t| t.undo.is_some()) {
+                    self.end_turn();
+                    self.prepare();
+                }
                 let hit = self.hit(p);
+                self.magnify(hit, p);
+                // Junto à margem pode ser o gesto de voltar: a tecla só conta
+                // se o dedo levantar ali
+                let late = typed_key(hit).is_some() && !(EDGE..390.0 - EDGE).contains(&p.0);
                 if let Hit::Slider(i) = hit {
                     self.slide(i, p.0);
                 }
@@ -3097,6 +3585,7 @@ impl Ui {
                     self.drawer.drag(0.0);
                 }
                 match hit {
+                    _ if late => {}
                     Hit::Trace => self.trace(Some(p)),
                     Hit::Lock if !self.pad.open => {
                         self.shine(p);
@@ -3128,7 +3617,9 @@ impl Ui {
                 if hit == Hit::Pill {
                     self.touched = Instant::now();
                 }
-                self.press = Some(Press { hit, start: p, at: p, since: Instant::now(), rest: (p, Instant::now(), time), time, long: false });
+                // Um toque na lista a correr só a pára
+                let long = matches!(hit, Hit::App(_)) && (self.app == FILES && self.files.grab() || self.app == GALLERY && self.gallery.grab());
+                self.press = Some(Press { hit, start: p, at: p, since: Instant::now(), rest: (p, Instant::now(), time), time, long });
             }
             Event::Move(x, y, time) => {
                 let p = (x * 390.0, y * self.h);
@@ -3146,6 +3637,7 @@ impl Ui {
                     press.rest = (p, Instant::now(), time);
                 }
                 let (dx, dy) = (p.0 - press.start.0, p.1 - press.start.1);
+                let mut entered = false;
                 // Um toque no lado do ecrã continua a ser um toque; só a puxar
                 // para dentro passa a ser o gesto de voltar
                 let side = match press.start.0 {
@@ -3159,13 +3651,21 @@ impl Ui {
                     if free && inward > 12.0 && inward > dy.abs() * 1.3 {
                         press.hit = Hit::Edge(left);
                         (self.back.left, self.back.y) = (left, press.start.1);
+                        entered = true;
+                        self.bubble = None;
                     }
                 }
-                let hit = press.hit;
+                // Arrastar e voltar ao mesmo sítio não é tocar
+                if matches!(self.app, FILES | GALLERY) && matches!(press.hit, Hit::App(_)) && dx.abs().max(dy.abs()) > 14.0 {
+                    press.long = true;
+                }
+                let (hit, start) = (press.hit, press.start);
+                if entered {
+                    self.peek();
+                }
                 match hit {
                     Hit::Lock if self.pad.open || !self.loaded => {}
                     Hit::Lock => {
-                        let start = press.start;
                         self.drag_lock(start, dx, dy);
                     }
                     Hit::Trace => self.trace(Some(p)),
@@ -3196,6 +3696,12 @@ impl Ui {
                             self.vibrate(15);
                         }
                         self.back.out.to = to;
+                        let far = (if left { dx } else { -dx } - 12.0).max(0.0);
+                        if let Some(t) = self.turn.as_mut().filter(|t| t.held) {
+                            t.flow.hold((far / 390.0).min(0.98));
+                        } else if self.leaning {
+                            self.win.lean((far / 150.0).min(1.0), left);
+                        }
                     }
                     Hit::Page | Hit::Spin => self.drag_home(hit, p, dx),
                     Hit::Pull => {
@@ -3206,11 +3712,21 @@ impl Ui {
                     Hit::Term(_) => {
                         self.term.drag(dy);
                     }
+                    Hit::App(_) if self.app == GALLERY => {
+                        self.gallery.drag(dx, dy);
+                    }
+                    Hit::App(_) if self.app == FILES => {
+                        self.files.drag(dy);
+                        self.spare = self.win_l.take().or(self.spare.take());
+                    }
                     _ => {}
                 }
             }
             Event::Up(time) => {
                 self.repeat = None;
+                if let Some(b) = &mut self.bubble {
+                    b.down = false;
+                }
                 if self.home.carry.is_some() {
                     self.late_edge(time);
                     return self.drop_carry();
@@ -3240,7 +3756,8 @@ impl Ui {
             Hit::Edge(left) => {
                 self.back.out.to = 0.0;
                 let dx = p.at.0 - p.start.0;
-                if if left { dx } else { -dx } >= Back::PULL {
+                let back = if left { dx } else { -dx } >= Back::PULL;
+                if !self.unpeek(back) && back {
                     self.go_back(p.time);
                 }
             }
@@ -3291,8 +3808,35 @@ impl Ui {
                     }
                 }
             }
+            Hit::App(a) if matches!(self.app, FILES | GALLERY) && typed_key(p.hit).is_none() => {
+                if self.app == FILES {
+                    self.files.release();
+                } else {
+                    self.gallery.release();
+                    // Largada já parada: os toques seguintes contam com a página
+                    if !self.gallery.moving() {
+                        self.win_l = None;
+                    }
+                }
+                if tap && !p.long && self.hit(p.at) == p.hit {
+                    self.app_act(a, p.time, p.at);
+                }
+            }
             Hit::Recent(_) if !tap => {
                 self.recents.release();
+            }
+            Hit::FindKey(k) if self.hit(p.at) == p.hit => {
+                self.chime(2, "tecla");
+                self.find_key(k, p.time);
+            }
+            _ if typed_key(p.hit).is_some() => {
+                if self.hit(p.at) == p.hit && !self.type_key(p.hit, p.time) {
+                    // Confirmar não é tecla de repetir
+                    if let Hit::Wifi(k) = p.hit {
+                        self.wifi_key(k, p.time);
+                    }
+                }
+                self.repeat = None;
             }
             // Botões só agem se o dedo sair sobre o mesmo botão
             hit if !p.long && self.hit(p.at) == hit => match hit {
@@ -3312,7 +3856,7 @@ impl Ui {
                     }
                 }
                 Hit::Recent(recents::Zone::CloseAll) => {
-                    for a in [TERMINAL, NOTES, CALC] {
+                    for a in [TERMINAL, NOTES, CALC, FILES] {
                         self.reset_app(a);
                     }
                     self.recents.clear();
@@ -3349,51 +3893,7 @@ impl Ui {
                 Hit::Wifi(k) => self.wifi_key(k, p.time),
                 Hit::App(a) => self.app_act(a, p.time, p.at),
                 Hit::Term(_) if tap => self.term.toggle_keyboard(),
-                Hit::Toggle(panel::SOUND) => {
-                    self.prefs.mode = (self.prefs.mode + 1) % panel::MODES.len() as u8;
-                    self.prefs.save();
-                    // Cada modo apresenta-se à sua maneira
-                    match self.prefs.mode {
-                        0 => self.play("volume"),
-                        _ => self.vibrate(60),
-                    }
-                    self.look.pop[panel::SOUND].v = 9.0;
-                    let (name, icon) = panel::MODES[self.prefs.mode as usize];
-                    self.announce(icon, "Modo", Kind::Text(name.into()));
-                    (self.qs_l, self.bars) = (None, None);
-                }
-                Hit::Toggle(panel::LOCK) => {
-                    self.vibrate(20);
-                    self.drowsy = false;
-                    self.chime(0, &format!("fechar:{}", self.prefs.gesture));
-                    self.sleep();
-                }
-                Hit::Toggle(i) => {
-                    self.on[i] = !self.on[i];
-                    self.vibrate(20);
-                    if i == TORCH && !hw::torch(self.on[i]) {
-                        self.on[i] = false;
-                        self.announce(TOGGLES[i].2, TOGGLES[i].0, Kind::Text("Não disponível".into()));
-                        return;
-                    }
-                    match i {
-                        panel::LIGHT => {
-                            self.prefs.light = self.on[i];
-                            self.prefs.save();
-                            self.prefs.apply();
-                        }
-                        PLANE => self.set_plane(self.on[i]),
-                        _ => {}
-                    }
-                    self.look.pop[i].v = if self.on[i] { 9.0 } else { -6.0 };
-                    let (name, _, icon) = TOGGLES[i];
-                    self.announce(icon, name, Kind::Switch(self.on[i]));
-                    self.qs_l = None;
-                    self.bars = None;
-                    if i == panel::LIGHT {
-                        self.forget_all();
-                    }
-                }
+                Hit::Toggle(i) => self.press_tile(i),
                 Hit::EditQs => self.edit_qs(),
                 Hit::Scrim => self.qs.go(false),
                 Hit::MenuScrim => self.menu.go(false),
@@ -3404,8 +3904,7 @@ impl Ui {
                     self.qs.go(false);
                     self.launch(SETTINGS, [GEAR_AT.0, GEAR_AT.1, GEAR_AT.2, GEAR_AT.3, 21.0]);
                 }
-                Hit::PowerOff => self.confirm(0, libc::LINUX_REBOOT_CMD_POWER_OFF),
-                Hit::Restart => self.confirm(1, libc::LINUX_REBOOT_CMD_RESTART),
+                Hit::Exit(i) => self.confirm(i),
                 Hit::Nothing => self.set_edit(false),
                 Hit::Power => {
                     self.qs.go(false);
@@ -3417,11 +3916,151 @@ impl Ui {
         }
     }
 
+    /// Faz o que o botão `i` das definições rápidas, ou o widget igual, promete.
+    fn press_tile(&mut self, i: usize) {
+        match i {
+            panel::SOUND => {
+                self.prefs.mode = (self.prefs.mode + 1) % panel::MODES.len() as u8;
+                self.prefs.save();
+                // Cada modo apresenta-se à sua maneira
+                match self.prefs.mode {
+                    0 => self.play("volume"),
+                    _ => self.vibrate(60),
+                }
+                self.look.pop[panel::SOUND].v = 9.0;
+                let (name, icon) = panel::MODES[self.prefs.mode as usize];
+                self.announce(icon, "Modo", Kind::Text(name.into()));
+                return (self.qs_l, self.bars) = (None, None);
+            }
+            panel::LOCK => {
+                self.vibrate(20);
+                self.drowsy = false;
+                self.chime(0, &format!("fechar:{}", self.prefs.gesture));
+                return self.sleep();
+            }
+            BLUETOOTH => {
+                self.vibrate(20);
+                return self.toggle_bt();
+            }
+            panel::NET => {
+                self.vibrate(20);
+                self.look.pop[i].v = 9.0;
+                return self.restart_net();
+            }
+            panel::SHOT => {
+                // Só depois de o painel sair da frente
+                self.qs.go(false);
+                return self.shot = Some(Instant::now() + Duration::from_millis(700));
+            }
+            panel::POWER => {
+                self.qs.go(false);
+                return self.show_menu();
+            }
+            panel::BATTERY | panel::FILES | panel::CALC | panel::CLOCK | panel::NOTES => {
+                let app = [SETTINGS, FILES, CALC, CLOCK, NOTES][i - panel::BATTERY];
+                self.shoot();
+                self.win_l = None;
+                self.qs.go(false);
+                self.launch(app, [39.0, self.h * 0.1, 312.0, self.h * 0.8, 0.0]);
+                if app == SETTINGS {
+                    self.prefs_app.open();
+                    self.app_act(Act::BatteryPage, Duration::ZERO, (0.0, 0.0));
+                }
+                return;
+            }
+            _ => self.on[i] = !self.on[i],
+        }
+        self.vibrate(20);
+        if i == TORCH && !hw::torch(self.on[i]) {
+            self.on[i] = false;
+            return self.announce(TOGGLES[i].2, TOGGLES[i].0, Kind::Text("Não disponível".into()));
+        }
+        match i {
+            panel::LIGHT => {
+                self.prefs.light = self.on[i];
+                self.prefs.save();
+                self.prefs.apply();
+            }
+            PLANE => self.set_plane(self.on[i]),
+            panel::SUN => {
+                // O brilho escolhido fica guardado, para voltar a ele
+                self.bright = if self.on[i] { 1.0 } else { self.prefs.bright };
+                self.light.set(Some(self.bright));
+            }
+            panel::BUZZ => {
+                self.prefs.vibrate = self.on[i];
+                self.prefs.save();
+                self.vibrate(60);
+            }
+            _ => {}
+        }
+        self.look.pop[i].v = if self.on[i] { 9.0 } else { -6.0 };
+        let (name, _, icon) = TOGGLES[i];
+        self.announce(icon, name, Kind::Switch(self.on[i]));
+        self.qs_l = None;
+        self.bars = None;
+        if i == panel::LIGHT {
+            self.forget_all();
+        }
+    }
+
+    /// Começa de novo os rádios que estiverem ligados, sem esquecer redes nem
+    /// aparelhos.
+    fn restart_net(&mut self) {
+        let any = self.wifi.status.on || self.bt.on;
+        if any {
+            wifi::send("restart");
+            bt::send("restart");
+        }
+        let text = if any { "A reiniciar…" } else { "Tudo desligado" };
+        self.announce(TOGGLES[panel::NET].2, "Rede", Kind::Text(text.into()));
+    }
+
+    /// Guarda o que está no ecrã em Imagens, no tamanho verdadeiro.
+    fn take_shot(&mut self) {
+        let fail = |ui: &mut Self| ui.announce(TOGGLES[panel::SHOT].2, "Captura", Kind::Text("Não deu".into()));
+        // Com o ecrã apagado não há nada para ver; com o código a meio, a captura
+        // mostrava-o; antes do primeiro desbloqueio não há onde guardar
+        if self.off || self.lock.open && self.pad.open || !lunar_vault::ready() {
+            return fail(self);
+        }
+        self.prepare();
+        let row = self.w * 4;
+        let mut all = vec![0; row * self.hpx];
+        for (y, line) in all.chunks_exact_mut(row).enumerate() {
+            self.paint_row(y, line);
+            for p in line.chunks_exact_mut(4) {
+                p.swap(0, 2);
+                p[3] = 255;
+            }
+        }
+        let size = tiny_skia::IntSize::from_wh(self.w as u32, self.hpx as u32);
+        let Some(pm) = size.and_then(|s| Pixmap::from_vec(all, s)) else { return fail(self) };
+        // Comprimir leva quase um segundo: à parte
+        std::thread::spawn(move || {
+            let dir = settings::place("ficheiros/Pictures");
+            let save = || -> Option<()> {
+                std::fs::create_dir_all(&dir).ok()?;
+                let data = pm.encode_png().ok()?;
+                let tmp = settings::place("ficheiros/.a-capturar");
+                std::fs::write(&tmp, data).ok()?;
+                let name = lunar_vault::files::free_name(&dir, &stamp_name(), false);
+                lunar_vault::files::shift(&tmp, &name).ok()
+            };
+            if save().is_none() {
+                eprintln!("[ui] captura: não ficou guardada");
+            }
+        });
+        self.chime(2, "tecla");
+        self.announce(TOGGLES[panel::SHOT].2, "Captura", Kind::Text("Guardada".into()));
+    }
+
     /// Tempo que falta para o toque longo, se houver um em curso.
     fn long_press_left(&self) -> Option<Duration> {
         let p = self.press.as_ref()?;
         let near = (p.at.0 - p.start.0).abs().max((p.at.1 - p.start.1).abs()) < 12.0;
         let on_slot = matches!(p.hit, Hit::Item(_) | Hit::Home | Hit::Folded(_) | Hit::DrawerApp(_) | Hit::Toggle(_)) && near && self.hit(p.at) == p.hit;
+        let on_slot = on_slot || near && self.app == FILES && self.files.holds() && matches!(p.hit, Hit::App(Act::File(files::Do::Row(_))));
         (on_slot && !p.long).then(|| LONG_PRESS.saturating_sub(p.since.elapsed()))
     }
 
@@ -3461,6 +4100,13 @@ impl Ui {
         if matches!(p.hit, Hit::Toggle(_)) {
             self.vibrate(30);
             return self.edit_qs();
+        }
+        if let Hit::App(a) = p.hit {
+            if self.files.hold(a) {
+                self.win_l = None;
+                self.vibrate(30);
+            }
+            return;
         }
         let (hit, at, time) = (p.hit, p.at, p.time + p.since.elapsed());
         self.hint = false;
@@ -3565,8 +4211,8 @@ impl Ui {
         }
         if let Some(sp) = self.splash.take_if(|sp| sp.t >= sp.length()) {
             splash = true;
-            if let Some(cmd) = sp.end {
-                self.halt(cmd);
+            if let Some(exit) = sp.end {
+                self.halt(exit);
             }
         }
         let a = self.drawer.tick() | self.tick_home();
@@ -3586,7 +4232,44 @@ impl Ui {
             self.island.hold(Duration::from_secs(20));
             (self.win_l, e) = (None, true);
         }
-        e |= self.tick_turn();
+        e |= self.tick_turn() | self.check_vault();
+        if self.files.tick(spring::dt()) && self.app == FILES && self.win.pos > 0.0 && self.turn.is_none() {
+            self.spare = self.win_l.take().or(self.spare.take());
+            e = true;
+        }
+        let seen = self.app == GALLERY && self.win.pos > 0.0 && !self.off;
+        let news = self.gallery.tick(spring::dt(), seen);
+        if news != gallery::News::None && seen && self.turn.is_none() {
+            if news == gallery::News::Page {
+                self.spare = self.win_l.take().or(self.spare.take());
+            }
+            e = true;
+        }
+        if let Some((lock, home)) = self.gallery.hung() {
+            if lock {
+                self.prefs.wall_lock = wall::PHOTO_LOCK;
+            }
+            if home {
+                self.prefs.wall_home = wall::PHOTO_HOME;
+            }
+            self.prefs.save();
+            self.prefs.apply();
+            wall::forget_photos();
+            self.forget_all();
+            e = true;
+        }
+        if seen && self.looked.elapsed() > Duration::from_secs(2) {
+            self.looked = Instant::now();
+            if self.gallery.look() {
+                (self.win_l, e) = (None, true);
+            }
+        }
+        if let Some(b) = &mut self.bubble {
+            e |= b.tick();
+            if b.over() || self.off || self.lock.open {
+                (self.bubble, e) = (None, true);
+            }
+        }
         if self.clock_left() == Some(Duration::ZERO) {
             self.spare = self.win_l.take();
             e = true;
@@ -3594,6 +4277,10 @@ impl Ui {
         let wait = self.pin.wait().map(|d| d.as_secs());
         if wait != self.pin_wait {
             (self.pin_wait, self.pad_l, e) = (wait, None, true);
+        }
+        // Fechar o teclado, ou deixar apagar o ecrã, é desistir de sair
+        if (!self.pad.open || self.off) && self.leaving.take().is_some() {
+            self.pad_l = None;
         }
         if !self.lock.open && self.lock.pos <= 0.0 && self.pad.open {
             self.pad.go(false);
@@ -3670,7 +4357,7 @@ impl Ui {
     }
 
     fn animating(&self) -> bool {
-        self.telling() || self.turn.is_some() || self.menu_due.is_some() || self.home_moving() || self.holding() || self.spark.moving() || self.aurora.moving() || self.charm.moving() || self.pad.anim.is_some() || self.pill.anim.is_some() || self.splash.is_some() || self.closing.is_some() || self.lit.is_some() || self.drawer.anim.is_some() || self.win.anim.is_some() || self.qs.anim.is_some() || self.lock.anim.is_some() || self.menu.anim.is_some() || self.menu_was.is_some()
+        self.telling() || self.vault_busy() || self.app == FILES && self.files.moving() || self.app == GALLERY && self.gallery.moving() || self.bubble.as_ref().is_some_and(|b| b.show.moving || !b.down) || self.turn.as_ref().is_some_and(|t| !t.held) || self.menu_due.is_some() || self.home_moving() || self.holding() || self.spark.moving() || self.aurora.moving() || self.charm.moving() || self.pad.anim.is_some() || self.pill.anim.is_some() || self.splash.is_some() || self.closing.is_some() || self.lit.is_some() || self.drawer.anim.is_some() || self.win.anim.is_some() || self.qs.anim.is_some() || self.lock.anim.is_some() || self.menu.anim.is_some() || self.menu_was.is_some()
             || self.rec.anim.is_some() || self.recents.moving() || self.look.moving || self.island.moving() || !self.back.out.still()
     }
 }
@@ -3716,10 +4403,11 @@ fn bench(ui: &mut Ui, screen: &mut display::Display) {
     let home = (ui.prefs.home.clone(), ui.prefs.launcher);
     let keep = (ui.prefs.gesture, ui.lock.pos, ui.lock.open, ui.drawer.pos, ui.qs.pos, ui.eye);
     let mut out = String::from("cena        pintar + mostrar, ms; pior\n");
-    let scenes = ["ola", "festa", "opcao", "troca", "desfaz", "parado", "pagina", "orbita", "pasta", "arranque:1", "arranque:3", "arranque:8", "lista", "painel", "lua", "abre:0", "abre:3", "abre:5", "abre:6", "abre:10", "dedo:6", "dedo:7", "dedo:9", "dedo:11", "abre:12", "dedo:12", "botao", "menu", "cod:0", "cod:1", "cod:6", "cod:11"];
+    let scenes = ["ola", "festa", "opcao", "troca", "desfaz", "parado", "pagina", "orbita", "pasta", "arranque:1", "arranque:3", "arranque:8", "lista", "painel", "lua", "abre:0", "abre:3", "abre:5", "abre:6", "abre:10", "dedo:6", "dedo:7", "dedo:9", "dedo:11", "abre:12", "dedo:12", "foto:0", "foto:1", "grelha:0", "grelha:1", "janela", "botao", "menu", "cod:0", "cod:1", "cod:6", "cod:11"];
     for name in scenes {
         let mut line = format!("{name:9}");
         let (mut paint, mut show, mut worst) = (0.0, 0.0, 0f32);
+        let mut still = 0;
         let (kind, g) = name.split_once(':').unwrap_or((name, "0"));
         ui.prefs.gesture = g.parse().unwrap_or(0);
         ui.lock_l = None;
@@ -3742,11 +4430,11 @@ fn bench(ui: &mut Ui, screen: &mut display::Display) {
                 "ola" | "festa" => ui.spare = ui.win_l.take(),
                 "opcao" => ui.forget_all(),
                 "troca" | "desfaz" => match &mut ui.turn {
-                    Some(t) => t.k = (t.k + 0.04) % 1.0,
+                    Some(t) => t.flow.x = (t.flow.x + 0.04) % 1.0,
                     None => {
                         let old = Pixmap::new(ui.w as u32, ui.hpx as u32).expect("tamanho inválido");
                         let way = if kind == "troca" { Way::Ahead } else { Way::Fade };
-                        ui.turn = Some(Turn { old, way, start: None, k: 0.0, depth: 0.3 });
+                        ui.turn = Some(Turn::new(old, way, 0.3, SETTINGS));
                     }
                 },
                 "pagina" | "orbita" | "pasta" => ui.demo_step(kind, k),
@@ -3757,6 +4445,22 @@ fn bench(ui: &mut Ui, screen: &mut display::Display) {
                 }
                 "lista" => ui.drawer.pos = k,
                 "painel" => ui.qs.pos = k,
+                // 0 desenha a página inteira a cada passo; 1 é como se usa
+                "foto" | "grelha" => {
+                    if i == 0 {
+                        ui.gallery.demo(kind == "foto");
+                        (ui.app, ui.win_l) = (GALLERY, None);
+                        ui.win.show();
+                    }
+                    ui.gallery.demo_step(k);
+                    if g == "0" {
+                        ui.spare = ui.win_l.take().or(ui.spare.take());
+                    }
+                }
+                "janela" => {
+                    ui.win.drag(0.0, -250.0 * k, [66.0, 100.0, 258.0, ui.h * 0.66, 1.0]);
+                    ui.app = CLOCK;
+                }
                 "abre" => (ui.lock.pos, ui.eye) = (1.0 - k, (195.0, 500.0)),
                 "menu" => ui.menu.pos = k,
                 "botao" => (ui.qs.pos, ui.qs_l, ui.look.on[3].x) = (1.0, None, k),
@@ -3780,11 +4484,13 @@ fn bench(ui: &mut Ui, screen: &mut display::Display) {
             // O primeiro só prepara as camadas
             if i > 0 {
                 let (p, s) = (ready + screen.cost.0, screen.cost.1);
+                still += (s == 0.0) as usize;
                 (paint, show, worst) = (paint + p, show + s, worst.max(p + s));
             }
             std::thread::sleep(Duration::from_millis(4));
         }
-        if story {
+        ui.gallery = gallery::Gallery::default();
+        if story || matches!(kind, "janela" | "foto" | "grelha") {
             ui.turn = None;
             (ui.app, ui.win, ui.win_l) = (0, window::Window::new(ui.h), None);
             ui.prefs_app.open();
@@ -3793,6 +4499,10 @@ fn bench(ui: &mut Ui, screen: &mut display::Display) {
         ui.aurora = aurora::Aurora::new();
         ui.splash = None;
         line += &format!("  {:5.1} +{:4.1}; {:4.1}", paint / N as f32, show / N as f32, worst);
+        // Sem nada de novo no ecrã, os tempos não medem nada
+        if still >= N / 2 {
+            line += &format!("  parada={still}/{N}");
+        }
         out += &(line + "\n");
         for _ in 0..80 {
             ui.spark.tick();
@@ -3820,12 +4530,18 @@ fn main() {
     hw::use_fast_cores();
     unsafe { libc::signal(libc::SIGUSR1, on_demo as extern "C" fn(libc::c_int) as libc::sighandler_t) };
     unsafe { libc::signal(libc::SIGUSR2, on_capture as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+    // O init troca o controlador do ecrã ao arrancar: abri-lo antes disso era
+    // ficar agarrado ao antigo
+    let since = Instant::now();
+    while !std::fs::exists("/run/ecra-pronto").unwrap_or(false) && since.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let mut screen = loop {
         match display::Display::open() {
             Ok(d) => break d,
             Err(e) => {
                 eprintln!("[ui] sem tela: {e}");
-                std::thread::sleep(Duration::from_secs(2));
+                std::thread::sleep(Duration::from_millis(500));
             }
         }
     };
@@ -3848,12 +4564,20 @@ fn main() {
     let mut scanned = Instant::now();
     let mut redraw = true;
     let mut first = true;
+    let mut moving = false;
     loop {
         let started = Instant::now();
+        // Sem ecrã a marcar o ritmo (emulador) cada quadro demora muito mais
+        spring::beat(moving, if screen.paced() { 2.0 } else { 8.0 });
         // Troca a app aberta: só mede com todas fechadas
         if DEMO.swap(false, Ordering::Relaxed) && !ui.win.open {
             bench(&mut ui, &mut screen);
             redraw = true;
+        }
+        if screen.on == ui.off {
+            screen.power(!ui.off);
+            // A animação de acender conta a partir de se ver alguma coisa
+            ui.lit = ui.lit.map(|_| Instant::now());
         }
         let shown = ui.tick() || redraw;
         if shown {
@@ -3868,12 +4592,23 @@ fn main() {
             }
             stats.frames.push(started.elapsed().as_secs_f32() * 1000.0);
         }
+        if ui.shot.is_some_and(|t| t <= Instant::now()) {
+            ui.shot = None;
+            ui.take_shot();
+        }
         if CAPTURE.swap(false, Ordering::Relaxed) {
             if let Err(e) = ui.capture() {
                 eprintln!("[ui] captura: {e}");
             }
         }
-        let wait = if ui.animating() || input.steering() {
+        moving = ui.animating();
+        // O ritmo é o do ecrã: espera que ele mostre este quadro e só depois
+        // lê o dedo, para o seguinte sair com a posição mais recente
+        let paced = (moving || ui.press.is_some()) && screen.settle();
+        let wait = if paced && moving || screen.on == ui.off {
+            // Mal a imagem fica preta, o painel desliga-se sem esperar por nada
+            Duration::ZERO
+        } else if moving || input.steering() {
             FRAME.saturating_sub(started.elapsed())
         } else if ui.press.is_none() && ui.settle().is_none() && ui.prepare_ahead() {
             stats.finish();
@@ -3886,7 +4621,7 @@ fn main() {
             let w = ui.power.map_or(w, |(at, _)| w.min(POWER_HOLD.saturating_sub(at.elapsed())));
             let w = ui.repeat.map_or(w, |(_, at)| w.min(at.saturating_duration_since(Instant::now())));
             let keys = ui.volume_key.map(|(_, at)| at.saturating_duration_since(Instant::now()));
-            [ui.settle(), ui.long_press_left(), ui.nap_left(), ui.cursor_left().filter(|_| ui.press.is_none()), ui.pin.fade(), ui.prefs_app.glow(), ui.idle_left().map(|l| if l > DIM { l - DIM } else { l }), ui.rest_left(), ui.island.left(), keys, ui.clock_left(), ui.clock_app.alarm(), ui.pill_left().filter(|l| !l.is_zero())].into_iter().flatten().fold(w, Duration::min)
+            [ui.settle(), ui.long_press_left(), ui.nap_left(), ui.cursor_left().filter(|_| ui.press.is_none()), ui.pin.fade(), ui.prefs_app.glow(), ui.idle_left().map(|l| if l > DIM { l - DIM } else { l }), ui.rest_left(), ui.island.left(), keys, ui.clock_left(), ui.shot.map(|t| t.saturating_duration_since(Instant::now())), ui.clock_app.alarm(), ui.files.busy().then_some(Duration::from_millis(60)), ui.gallery.busy().then_some(Duration::from_millis(16)), ui.pill_left().filter(|l| !l.is_zero())].into_iter().flatten().fold(w, Duration::min)
         };
         if ui.nap_left() == Some(Duration::ZERO) {
             ui.nap();

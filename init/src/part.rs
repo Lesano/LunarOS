@@ -71,6 +71,11 @@ fn try_data() -> io::Result<()> {
         return Err(io::Error::other("a partição userdata não é do LunarOS"));
     }
     fs::create_dir_all(DATA)?;
+    match lunar_vault::upgrade(&dev) {
+        Ok(true) => println!("[dados] cifra ligada na partição"),
+        Ok(false) => {}
+        Err(e) => eprintln!("[dados] ligar a cifra: {e}"),
+    }
     let c = |s: &str| CString::new(s).unwrap();
     let flags = libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOATIME;
     let (dev, dir, fs) = (c(&dev), c(DATA), c("ext4"));
@@ -136,6 +141,9 @@ pub fn mount_data() {
                 let _ = fs::remove_file(&ask);
             }
         }
+        lunar_vault::start();
+    } else {
+        lunar_vault::absent();
     }
     let _ = fs::write(DATA_READY, r.map_or_else(|e| format!("sem dados: {e}\n"), |_| "ok\n".into()));
 }
@@ -146,8 +154,15 @@ pub fn close_data() {
     let flags = libc::MS_REMOUNT | libc::MS_RDONLY;
     unsafe {
         libc::sync();
-        libc::mount(std::ptr::null(), dir.as_ptr(), std::ptr::null(), flags, std::ptr::null());
+        // Recusa enquanto alguém escreve: o registo do kernel é um instante
+        for _ in 0..20 {
+            if libc::mount(std::ptr::null(), dir.as_ptr(), std::ptr::null(), flags, std::ptr::null()) == 0 {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
+    eprintln!("[init] /data não fechou: {}", std::io::Error::last_os_error());
 }
 
 /// (total, livre) em MB.

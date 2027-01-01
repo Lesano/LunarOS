@@ -73,7 +73,7 @@ fn read_all(mut pty: File, inbox: Arc<Inbox>, mut bell: File) {
 pub struct Terminal {
     term: Term,
     session: Option<Session>,
-    keyboard: Keyboard,
+    pub keyboard: Keyboard,
     typing: bool,
     /// Linhas recuadas no histórico, e as que havia ao pousar o dedo
     back: usize,

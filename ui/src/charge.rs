@@ -50,13 +50,14 @@ pub fn run(ui: &mut Ui, screen: &mut Display, input: &mut input::Input) {
         if !known || ui.battery.is_none_or(|b| b.1) {
             plugged = Instant::now();
         } else if plugged.elapsed() > GONE {
-            ui.halt(libc::LINUX_REBOOT_CMD_POWER_OFF);
+            ui.halt(crate::Exit::Off);
             plugged = Instant::now();
         }
         if lit.is_some_and(|t| t.elapsed() > LIT) {
             lit = None;
             ui.light.set(None);
         }
+        screen.power(lit.is_some());
         if lit.is_some() {
             let pulse = 0.5 + 0.5 * (born.elapsed().as_secs_f32() * 2.0).sin();
             let pm = draw(ui, pulse);

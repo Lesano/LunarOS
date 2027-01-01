@@ -12,7 +12,8 @@ device = root / "devices" / os.environ.get("LUNAR_DEVICE", "platina")
 read = lambda f: dict(re.findall(r'^(\w+)="(.*)"$', (device / f).read_text(), re.M))
 conf, name = read("build.conf"), read("device.conf")["compatible"]
 at = lambda key: int(conf[key], 0)
-boot = root / "build" / conf["KERNEL_OUT"] / "arch/arm64/boot"
+# LUNAR_KOUT: outra pasta de compilação do kernel, para experiências
+boot = pathlib.Path(os.environ.get("LUNAR_KOUT", root / "build" / conf["KERNEL_OUT"])) / "arch/arm64/boot"
 PAGE = at("BOOT_PAGE")
 CMDLINE = conf["CMDLINE"].encode()
 

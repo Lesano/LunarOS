@@ -121,6 +121,11 @@ impl Island {
         self.dirty = true;
     }
 
+    /// Desaparece já, sem animação.
+    pub fn drop(&mut self) {
+        *self = Self::default();
+    }
+
     /// Fica mais tempo à vista (fim do temporizador).
     pub fn hold(&mut self, d: Duration) {
         self.until = Some(Instant::now() + d);

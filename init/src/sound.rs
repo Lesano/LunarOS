@@ -13,8 +13,8 @@ const RATE: u32 = 48_000;
 /// Tramas de cada bloco: o ADSP só aceita múltiplos de 480
 const PERIOD: usize = 960;
 /// Níveis do teste, em dB abaixo do máximo digital
-const LEVELS: [f32; 5] = [-60.0, -54.0, -48.0, -42.0, -36.0];
-const LOUDEST: f32 = -36.0;
+const LEVELS: [f32; 5] = [-48.0, -42.0, -36.0, -30.0, -24.0];
+const LOUDEST: f32 = -24.0;
 
 fn ioctl<T>(f: &File, op: u32, arg: *mut T) -> io::Result<()> {
     let r = unsafe { libc::ioctl(f.as_raw_fd(), op as _, arg) };
@@ -284,6 +284,8 @@ fn notes(name: &str) -> Vec<Note> {
         "volume" => &[(0.0, 880.0, 0.09, 1.0, 1.0)],
         "ligar-cabo" => &[(0.0, 523.3, 0.14, 0.7, 1.0), (0.10, 784.0, 0.16, 0.7, 1.0), (0.20, 1046.5, 0.32, 0.8, 1.0)],
         "tirar-cabo" => &[(0.0, 784.0, 0.12, 0.7, 1.0), (0.10, 523.3, 0.22, 0.7, 1.0)],
+        // A lua a nascer: quintas que sobem sobre a mesma nota
+        "arranque" => &[(0.0, 392.0, 0.34, 0.4, 1.0), (0.17, 587.3, 0.32, 0.35, 1.0), (0.34, 784.0, 0.34, 0.35, 1.0), (0.52, 1174.7, 0.42, 0.3, 1.0), (0.52, 392.0, 0.42, 0.2, 1.0)],
         "tecla" => &[(0.0, 1500.0, 0.010, 0.45, 1.0), (0.0, 700.0, 0.014, 0.35, 1.0)],
         _ => {
             if let Some((g, v)) = name.strip_prefix("mexer:").and_then(|n| n.split_once(':')) {
@@ -395,7 +397,7 @@ fn wave(name: &str) -> Vec<f32> {
     v
 }
 
-const NAMES: [&str; 5] = ["volume", "ligar-cabo", "tirar-cabo", "tecla", "ronrom"];
+const NAMES: [&str; 6] = ["arranque", "volume", "ligar-cabo", "tirar-cabo", "tecla", "ronrom"];
 
 fn names() -> impl Iterator<Item = String> {
     let two = |k: &'static str| (0..OPEN.len()).map(move |i| format!("{k}:{i}"));
@@ -483,6 +485,51 @@ fn session(sock: &std::os::unix::net::UnixDatagram, mix: &mut Mixer) -> io::Resu
     ioctl::<u8>(&f, 0x4144, std::ptr::null_mut())
 }
 
+/// Liga o ADSP logo no arranque, para o primeiro som não se perder. O firmware
+/// só está à vista depois de o serviço do modem montar a partição.
+fn warm() -> bool {
+    if path().is_err() {
+        return false;
+    }
+    let end = Instant::now() + Duration::from_secs(12);
+    // Ligado enquanto o modem arranca, o ADSP cai e tem de recomeçar
+    while !crate::modem::running() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    loop {
+        match start() {
+            Ok(()) => return true,
+            Err(e) if Instant::now() > end => {
+                eprintln!("[som] {e}");
+                return false;
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+}
+
+/// Volume do som de ligar, ou nada se estiver calado nas definições: silêncio,
+/// volume a zero ou o sexto grupo de sons desligado.
+fn greeting(prefs: &str) -> Option<i32> {
+    let get = |k: &str| prefs.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).and_then(|v| v.trim().parse::<i32>().ok());
+    // Guardado antes de haver este som, que começa ligado
+    let on = get("som_ligar").is_none() || get("sons").is_none_or(|s| s >> 5 & 1 == 1);
+    (on && get("modo").unwrap_or(0) == 0).then(|| get("volume").unwrap_or(STEPS / 2)).filter(|v| (1..=STEPS).contains(v))
+}
+
+/// Pedido do som de ligar. Uma vez por arranque, mesmo que o serviço recomece.
+fn hello() -> Option<(i32, &'static str)> {
+    const DONE: &str = "/run/ligou";
+    if fs::exists(DONE).unwrap_or(true) || fs::write(DONE, "").is_err() {
+        return None;
+    }
+    let end = Instant::now() + Duration::from_secs(5);
+    while !fs::exists(crate::part::DATA_READY).unwrap_or(false) && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    greeting(&fs::read_to_string("/data/definicoes").unwrap_or_default()).map(|v| (v, "arranque"))
+}
+
 /// Serviço do som.
 pub fn run() {
     let _ = fs::remove_file(SOCKET);
@@ -494,10 +541,20 @@ pub fn run() {
     std::thread::spawn(|| names().for_each(|n| _ = ready(&n)));
     let mut buf = [0; 64];
     let mut last = String::new();
+    let mut first = if warm() { hello() } else { None };
+    // O que pediram enquanto ligava já vem tarde
+    let _ = sock.set_nonblocking(true);
+    while sock.recv(&mut buf).is_ok() {}
     loop {
-        let _ = sock.set_nonblocking(false);
-        let Ok(n) = sock.recv(&mut buf) else { return };
-        let Some((step, name)) = std::str::from_utf8(&buf[..n]).ok().and_then(request) else { continue };
+        let (step, name) = match first.take() {
+            Some(f) => f,
+            None => {
+                let _ = sock.set_nonblocking(false);
+                let Ok(n) = sock.recv(&mut buf) else { return };
+                let Some(r) = std::str::from_utf8(&buf[..n]).ok().and_then(request) else { continue };
+                r
+            }
+        };
         let asked = Instant::now();
         let _ = sock.set_nonblocking(true);
         let r = start().and_then(|_| {
@@ -532,9 +589,9 @@ mod tests {
     #[test]
     fn nunca_alto_demais() {
         let top = |v: Vec<i16>| v.iter().map(|x| x.unsigned_abs()).max().unwrap();
-        assert!(top(tone(700.0, 0.5, 0.0)) <= 520);
+        assert!(top(tone(700.0, 0.5, 0.0)) <= 2068);
         let quiet = tone(700.0, 0.5, LEVELS[0]);
-        assert!(top(quiet.clone()) < 70 && quiet[0] == 0 && quiet.len() == 48_000);
+        assert!(top(quiet.clone()) < 132 && quiet[0] == 0 && quiet.len() == 48_000);
     }
 
     #[test]
@@ -565,8 +622,18 @@ mod tests {
     }
 
     #[test]
+    fn som_de_ligar() {
+        assert_eq!(greeting(""), Some(8));
+        // Definições de antes deste som: ligado
+        assert_eq!(greeting("modo=0\nvolume=16\nsons=27\nsom_mexer=1\n"), Some(16));
+        assert_eq!(greeting("modo=0\nvolume=16\nsons=27\nsom_ligar=1\n"), None);
+        assert_eq!(greeting("modo=0\nvolume=5\nsons=59\nsom_ligar=1\n"), Some(5));
+        assert_eq!((greeting("modo=1\nvolume=5\n"), greeting("modo=0\nvolume=0\n")), (None, None));
+    }
+
+    #[test]
     fn volume_por_passos() {
-        assert_eq!((volume(16), volume(1), volume(99), volume(-5)), (LOUDEST, -66.0, LOUDEST, -66.0));
+        assert_eq!((volume(16), volume(1), volume(99), volume(-5)), (LOUDEST, -54.0, LOUDEST, -54.0));
         assert!((1..16).all(|s| volume(s) < volume(s + 1)));
     }
 

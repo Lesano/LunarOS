@@ -479,9 +479,27 @@ fn prepare() -> io::Result<()> {
 
 /// Pasta do modem em /sys/class/remoteproc (há outros: áudio, sensores).
 fn remoteproc() -> Option<PathBuf> {
+    processor("-mss-pil")
+}
+
+/// O modem já acabou de arrancar?
+pub fn running() -> bool {
+    remoteproc().is_some_and(|p| fs::read_to_string(p.join("state")).is_ok_and(|s| s.trim() == "running"))
+}
+
+fn processor(kind: &str) -> Option<PathBuf> {
     fs::read_dir("/sys/class/remoteproc").ok()?.flatten().map(|e| e.path()).find(|p| {
-        fs::read_to_string(p.join("device/modalias")).is_ok_and(|m| m.contains("-mss-pil"))
+        fs::read_to_string(p.join("device/modalias")).is_ok_and(|m| m.contains(kind))
     })
+}
+
+/// O coprocessador de cálculo não faz nada por nós, mas parado conta como
+/// acordado e o chip nunca chega ao sono profundo.
+fn start_cdsp() {
+    let Some(p) = processor("-cdsp-pas") else { return };
+    if let Err(e) = fs::write(p.join("state"), "start") {
+        log(format!("cdsp: {e}"));
+    }
 }
 
 /// Endereço do rádio (MAC). O telemóvel não o dá, e um novo em cada arranque
@@ -536,7 +554,7 @@ pub fn run() {
         if let Err(e) = radio_address() {
             log(format!("endereço do rádio: {e}"));
         }
-        prepare().and_then(|_| Rmtfs::new())
+        prepare().inspect(|_| start_cdsp()).and_then(|_| Rmtfs::new())
     };
     let mut rmtfs = match ready {
         Ok(r) => r,

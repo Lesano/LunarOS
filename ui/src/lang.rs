@@ -186,14 +186,14 @@ mod tests {
             "LunarOS", "Wi-Fi", "Wi-Fi {}", "Bluetooth", "Hardware", "GPS", "Linux", "DNS", "WPA2", "5 GHz", "Esc", "Tab", "Ctrl",
             "Novatek NT36672A", "WCN3990", "Snapdragon 660", "1 min", "5 min", "Português (Portugal)", "Português (Brasil)", "English",
             "Oi", "Hello", "{} dormiu {} s, bateria {}% -> {}%, {} mA {}", "Toca para começar · Tap to start",
-            "{} h {} min", "{} min {} s", "{} GB", "{} MB", "{} dBm", "a entrar", "a sair", "{} A {}",
+            "{} h {} min", "{} min", "{}-{}-{} {}.{}.{}.png", "{} min {} s", "{} GB", "{} MB", "{} dBm", "a entrar", "a sair", "{} A {}",
             "áéíóúÁÉÍÓÚ", "àèòÀÈÒ", "âêôÂÊÔ", "ãõñÃÕÑ",
             // Não se mostram: ordens de outros serviços, nomes de peças e de ficheiros
-            "Headset", "Hall", "Battery", "Charging", "MemTotal:", "MemAvailable:", "Mi 8 Lite", "{} {}", "2: subs {}, {}, #1", "b.ne 2b",
+            "Headset", "Hall", "Battery", "Charging", "MemTotal:", "MemAvailable:", "Mi 8 Lite", "Documents", "Downloads", "Music", "Pictures", "Videos", "OK", "GB", "MB", "{} {}", "2: subs {}, {}, #1", "b.ne 2b",
         ];
         let files = [
             include_str!("about.rs"), include_str!("home.rs"), include_str!("boot.rs"), include_str!("apps.rs"), include_str!("battery.rs"), include_str!("bt.rs"), include_str!("cat.rs"),
-            include_str!("charge.rs"), include_str!("face.rs"), include_str!("hardware.rs"), include_str!("hw.rs"), include_str!("island.rs"),
+            include_str!("charge.rs"), include_str!("face.rs"), include_str!("files.rs"), include_str!("gallery.rs"), include_str!("hardware.rs"), include_str!("hw.rs"), include_str!("island.rs"),
             include_str!("keyboard.rs"), include_str!("look.rs"), include_str!("main.rs"), include_str!("panel.rs"), include_str!("pin.rs"),
             include_str!("recents.rs"), include_str!("settings.rs"), include_str!("setup.rs"), include_str!("story.rs"), include_str!("theme.rs"), include_str!("wall.rs"),
             include_str!("widgets.rs"), include_str!("wifi.rs"),

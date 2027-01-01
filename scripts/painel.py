@@ -94,6 +94,13 @@ def expect(name, cond, save=None, limit=25):
         shot(save)
     check(f"{name} ({time.time() - t0:.1f}s)", hits >= 3)
 
+def dark(a):
+    """Imagem preta. Com o painel desligado, o QEMU escreve ao centro "Display
+    output is not active": essas linhas não contam."""
+    (w, h), k = a.size, 3
+    mid = h // 2
+    return max(a.px[:(mid - 30) * w * k]) < 9 and max(a.px[(mid + 10) * w * k:]) < 9
+
 BG, FG, SHEET, SURFACE = "08090c", "e8e4d8", "101116", "15161b"
 
 dock = H - 76

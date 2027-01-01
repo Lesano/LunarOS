@@ -2,7 +2,6 @@
 """PIN, ecrã a apagar-se sozinho e tempo até bloquear, no QEMU."""
 from painel import *
 
-dark = lambda a: max(a.px) < 9
 locked = lambda a: not dark(a) and a(25, dock) == BG
 page = lambda a: a(10, 2) == SHEET and a(30, 150) == SURFACE
 

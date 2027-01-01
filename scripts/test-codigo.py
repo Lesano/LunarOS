@@ -2,7 +2,6 @@
 """Formas de desbloquear e de código, no QEMU."""
 from painel import *
 
-dark = lambda a: max(a.px) < 9
 locked = lambda a: not dark(a) and a(25, dock) == BG
 page = lambda a: a(10, 2) == SHEET and a(30, 150) == SURFACE
 MARK = lambda i: (195 if i == 12 else 16 + i % 3 * 122 + 57, 120 + i // 3 * 96 + 44)
@@ -47,11 +46,11 @@ try:
     tap(238, dock + 6); time.sleep(2)
     tap(195, 425); expect("página do ecrã", page)
     if part != "codigos" and not part.startswith("animado"):
-        tap(195, 486); time.sleep(1.5)
+        tap(195, 486); time.sleep(1.5); shot("90-gestos")
         for i, go in gestures.items():
             if only and i not in only:
                 continue
-            tap(*MARK(i)); time.sleep(0.8)
+            tap(*MARK(i)); time.sleep(0.8); shot(f"9{i}-escolhido")
             relock()
             if i != 2:
                 tap(195, 500); time.sleep(0.8); check("um toque só não abre", locked(shot()))

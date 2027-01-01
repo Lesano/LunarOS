@@ -6,7 +6,7 @@ use crate::settings::Settings;
 use crate::{mix, theme, BG, FG, MUTED, SURFACE};
 
 /// Nome por extenso, nome curto e símbolo.
-pub const TOGGLES: [(&str, &str, &str); 9] = [
+pub const TOGGLES: [(&str, &str, &str); 19] = [
     ("Wi-Fi", "Wi-Fi", crate::WIFI_ICON),
     ("Dados móveis", "Dados", "M8 20V5M4.5 8.5L8 5l3.5 3.5M16 4v15M12.5 15.5L16 19l3.5-3.5"),
     ("Bluetooth", "Bluetooth", "M6.5 7.5l11 9-5.5 4.5V3l5.5 4.5-11 9"),
@@ -16,6 +16,16 @@ pub const TOGGLES: [(&str, &str, &str); 9] = [
     ("Modo claro", "Claro", "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.6 5.6l1.1 1.1M17.3 17.3l1.1 1.1M5.6 18.4l1.1-1.1M17.3 6.7l1.1-1.1"),
     ("Sempre aceso", "Aceso", "M2.5 12c5-8 14-8 19 0-5 8-14 8-19 0zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"),
     ("Bloquear", "Bloquear", "M6 11h12v9H6zM8.5 11V7.5a3.500 3.500 0 0 1 7 0V11"),
+    ("Reiniciar rede", "Rede", "M19 12a7 7 0 1 1-2.2-5.100M17 3v4h-4"),
+    ("Captura de ecrã", "Captura", "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 9h6v6H9z"),
+    ("Brilho máximo", "Máximo", "M12 16a4 4 0 1 0 0-8v8zM12 16a4 4 0 0 1 0-8M12 2v2.500M12 19.500V22M2 12h2.500M19.500 12H22M5 5l1.700 1.700M17.300 17.300L19 19M19 5l-1.700 1.700M6.700 17.300L5 19"),
+    ("Vibrar ao tocar", "Vibrar", "M8.500 4h7v16h-7zM5 8.500v7M19 8.500v7M11 16.500h2"),
+    ("Desligar", "Desligar", crate::widgets::POWER_ICON),
+    ("Bateria", "Bateria", "M7 6h10v15H7zM10 3h4v3h-4z"),
+    ("Ficheiros", "Ficheiros", "M3 6h6l2 2.500h10V19H3zM3 11h18"),
+    ("Calculadora", "Contas", "M6 3h12v18H6zM9 7h6M9 12h.1M12 12h.1M15 12h.1M9 16h.1M12 16h.1M15 16h.1"),
+    ("Relógio", "Relógio", "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2"),
+    ("Notas", "Notas", "M6 3h9l4 4v14H6zM9 11h7M9 15h7"),
 ];
 pub const COUNT: usize = TOGGLES.len();
 /// O modem ainda não faz chamadas nem dados: o botão fica apagado
@@ -27,6 +37,18 @@ pub const PLANE: usize = 5;
 pub const LIGHT: usize = 6;
 pub const AWAKE: usize = 7;
 pub const LOCK: usize = 8;
+/// Os que se seguem fazem uma coisa em vez de ligarem e desligarem, menos o
+/// brilho e a vibração
+pub const NET: usize = 9;
+pub const SHOT: usize = 10;
+pub const SUN: usize = 11;
+pub const BUZZ: usize = 12;
+pub const POWER: usize = 13;
+pub const BATTERY: usize = 14;
+pub const FILES: usize = 15;
+pub const CALC: usize = 16;
+pub const CLOCK: usize = 17;
+pub const NOTES: usize = 18;
 
 /// Modos de som, pela ordem em que o botão os percorre.
 pub const MODES: [(&str, &str); 3] = [
@@ -178,6 +200,8 @@ pub fn tile(c: &mut Canvas, s: &Settings, (x, y, w): Place, t: &Tile) -> (f32, f
 #[derive(Default)]
 pub struct Editor {
     pick: Option<u8>,
+    /// Por onde vai a fila dos que se podem juntar
+    from: usize,
 }
 
 /// Topo da amostra na página, e do que vem por baixo dela.
@@ -213,6 +237,10 @@ impl Editor {
                 let mut new = s.panel.clone();
                 new.push((id, false));
                 return Self::fit(s, new);
+            }
+            Act::TileMore => {
+                self.from += 5;
+                return false;
             }
             Act::TileSize => {
                 let Some(i) = self.pick.and_then(|p| at(s, p)) else { return false };
@@ -273,19 +301,24 @@ impl Editor {
                 v.zone([x, y, 175.0, 44.0], act);
             }
         } else {
-            let mut out: Vec<usize> = (0..COUNT).filter(|&i| s.panel.iter().all(|t| t.0 as usize != i)).collect();
-            // Os que cabem numa fila; ao juntar um, aparecem os outros
-            out.truncate(6);
-            if out.is_empty() {
-                v.c.text("Já lá estão todos", 195.0, y + 22.0, 0.5, 13.0, Regular, 0.0, MUTED);
-            }
-            for (i, id) in out.into_iter().enumerate() {
+            let out: Vec<usize> = (0..COUNT).filter(|&i| s.panel.iter().all(|t| t.0 as usize != i)).collect();
+            // Cinco de cada vez; o último botão mostra os seguintes
+            let from = if self.from % COUNT.next_multiple_of(5) < out.len() { self.from % COUNT.next_multiple_of(5) } else { 0 };
+            let more = out.len() > 5;
+            for (i, &id) in out.iter().skip(from).take(5).enumerate() {
                 let x = 16.0 + i as f32 * 61.0;
                 v.c.rect(x, y, 53.0, 44.0, 16.0, SURFACE);
                 v.c.icon(TOGGLES[id].2, x + 16.5, y + 12.0, 20.0, MUTED);
                 v.c.icon("M12 6v12M6 12h12", x + 40.0, y + 1.0, 13.0, FG);
                 v.c.text(TOGGLES[id].1, x + 26.5, y + 55.0, 0.5, 10.5, Regular, 0.0, MUTED);
                 v.zone([x - 4.0, y - 4.0, 61.0, 66.0], Act::TileAdd(id as u8));
+            }
+            if more {
+                let x = 16.0 + 5.0 * 61.0;
+                v.c.rect(x, y, 53.0, 44.0, 16.0, 0x24252c);
+                v.c.icon("M9 5l7 7-7 7", x + 16.5, y + 12.0, 20.0, FG);
+                v.c.text("Mais", x + 26.5, y + 55.0, 0.5, 10.5, Regular, 0.0, MUTED);
+                v.zone([x - 4.0, y - 4.0, 61.0, 66.0], Act::TileMore);
             }
         }
         y += 70.0;

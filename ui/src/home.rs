@@ -3,7 +3,7 @@
 
 use crate::draw::{Canvas, Weight::*};
 use crate::{face, inside, keyboard, lang, lay, settings, short, theme, widgets, window};
-use crate::{ease, mix, Act, Clock, Hit, Ui, ANIM, APPS, BG, CALC, CALENDAR, CLOCK, FG, LINE, MUTED, NOTES, SETTINGS, SHEET, SURFACE, TERMINAL};
+use crate::{mix, Act, Clock, Hit, Ui, Glide, APPS, BG, CALC, CALENDAR, CLOCK, FG, FILES, GALLERY, LINE, MUTED, NOTES, SETTINGS, SHEET, SURFACE, TERMINAL};
 use std::f32::consts::TAU;
 use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
@@ -19,7 +19,7 @@ const PAGES: usize = 9;
 const AT_EDGE: Duration = Duration::from_millis(550);
 const IN_FOLDER: usize = 9;
 /// Apps que fazem alguma coisa; as outras não aparecem
-pub const LIVE: [usize; 6] = [NOTES, CALENDAR, CLOCK, TERMINAL, SETTINGS, CALC];
+pub const LIVE: [usize; 8] = [NOTES, CALENDAR, CLOCK, TERMINAL, SETTINGS, CALC, FILES, GALLERY];
 const FOLDERS: [&str; 6] = ["Pasta", "Ferramentas", "Trabalho", "Estudo", "Jogos", "Favoritas"];
 
 /// Estilos do início: nome, explicação e desenho
@@ -243,34 +243,38 @@ impl Grid {
 }
 
 /// Página à vista, a deslizar com o dedo ou sozinha.
-#[derive(Default)]
 pub struct Slider {
     pub page: usize,
     x: f32,
-    anim: Option<(f32, Instant)>,
+    flow: Glide,
+}
+
+impl Default for Slider {
+    fn default() -> Self {
+        Self { page: 0, x: 0.0, flow: Glide::new(18.0, 0.0008) }
+    }
 }
 
 impl Slider {
     fn go(&mut self, page: usize) {
         self.page = page;
-        self.anim = Some((self.x, Instant::now()));
+        self.flow.x = self.x;
+        self.flow.go(page as f32);
     }
 
     fn drag(&mut self, by: f32, pages: usize) {
-        self.anim = None;
         let (x, last) = (self.page as f32 + by, pages as f32 - 1.0);
         // Nas pontas o dedo faz força
         self.x = if x < 0.0 { x * 0.3 } else if x > last { last + (x - last) * 0.3 } else { x };
+        self.flow.hold(self.x);
     }
 
     fn tick(&mut self) -> bool {
-        let Some((from, start)) = self.anim else { return false };
-        let t = start.elapsed().as_secs_f32() / ANIM;
-        self.x = if t >= 1.0 { self.page as f32 } else { from + (self.page as f32 - from) * ease(t) };
-        if t >= 1.0 {
-            self.anim = None;
+        let moved = self.flow.tick(crate::spring::dt());
+        if moved {
+            self.x = self.flow.x;
         }
-        true
+        moved
     }
 
     fn sliding(&self) -> bool {
@@ -352,6 +356,8 @@ impl Orbit {
 #[derive(Default)]
 pub struct Home {
     pub slider: Slider,
+    /// Primeiro widget à escolha na edição
+    pub offer: usize,
     pub edit: bool,
     pub carry: Option<Carry>,
     /// Pasta aberta: pos é a opacidade
@@ -412,7 +418,12 @@ fn draw_item(c: &mut Canvas, item: &Item, r: (f32, f32, f32), info: &widgets::In
     }
 }
 
-fn draw_clock(c: &mut Canvas, now: &Clock) {
+fn draw_clock(c: &mut Canvas, s: &settings::Settings, now: &Clock) {
+    match s.home_face {
+        0 => {}
+        1 => return face::home(c, s.face, now),
+        n => return face::home(c, n - 2, now),
+    }
     c.text(&now.time, 24.0, 180.0, 0.0, 104.0, Light, -4.0, theme::clock());
     c.text(&now.date, 24.0, 254.0, 0.0, 17.0, Regular, 0.0, MUTED);
 }
@@ -440,8 +451,8 @@ pub fn mini(c: &mut Canvas, s: &settings::Settings, style: u8, now: &Clock, h: f
         }
         return;
     }
-    draw_clock(c, now);
-    let info = widgets::Info { battery: None, wifi_on: false, network: None, bars: 0 };
+    draw_clock(c, s, now);
+    let info = widgets::Info { moon: now.moon, ..widgets::Info::default() };
     for p in s.home.0.iter().filter(|p| p.at.page == 0 || p.at.page == DOCK) {
         draw_item(c, &p.item, p.at.rect(p.item.span(), h), &info);
     }
@@ -475,14 +486,24 @@ impl Ui {
         h.orbit.tiles.clear();
     }
 
-    fn info(&self) -> (Option<(u8, bool)>, bool, Option<String>, i32) {
+    fn info(&self) -> widgets::Info {
         let st = &self.wifi.status;
-        (self.battery, st.on, st.connected().map(String::from), self.look.bars)
+        widgets::Info {
+            battery: self.battery,
+            wifi_on: st.on,
+            network: st.connected().map(String::from),
+            bars: self.look.bars,
+            lamp: self.on[crate::panel::TORCH],
+            bt: self.bt.on.then(|| self.bt.connected().unwrap_or("").to_string()),
+            mode: self.prefs.mode,
+            moon: self.clock.moon,
+            event: self.calendar.next(),
+            note: self.notes.first(),
+        }
     }
 
     fn items(&self, c: &mut Canvas, page: u8) {
-        let i = self.info();
-        let info = widgets::Info { battery: i.0, wifi_on: i.1, network: i.2.as_deref(), bars: i.3 };
+        let info = self.info();
         for p in self.prefs.home.0.iter().filter(|p| p.at.page == page) {
             let r = p.at.rect(p.item.span(), self.h);
             draw_item(c, &p.item, r, &info);
@@ -498,7 +519,7 @@ impl Ui {
     fn draw_page(&self, page: usize) -> Pixmap {
         let mut c = Canvas::new(self.w, self.hpx, self.s, &self.fonts);
         if page == 0 {
-            draw_clock(&mut c, &self.clock);
+            draw_clock(&mut c, &self.prefs, &self.clock);
             c.rect(24.0, 312.0, 342.0, 1.0, 0.0, LINE);
             c.rect(24.0, 383.0, 342.0, 1.0, 0.0, LINE);
             self.draw_event(&mut c, 348.0);
@@ -519,11 +540,16 @@ impl Ui {
 
     /// Botões da edição: estilo e fundo, e por baixo os widgets.
     fn edit_button(&self, i: usize) -> (f32, f32, f32) {
-        crate::cell(i, 2, 25.0, self.h - 160.0, 36.0, 6.0)
+        crate::cell(i, 3, 25.0, self.h - 160.0, 36.0, 6.0)
     }
 
     fn edit_widget(&self, i: usize) -> (f32, f32, f32) {
         crate::cell(i, 3, 25.0, self.h - 118.0, 36.0, 6.0)
+    }
+
+    /// Widget no lugar `i` da edição; no último está o botão para ver mais.
+    fn offered(&self, i: usize) -> Option<usize> {
+        (i < 5).then(|| (self.home.offer + i) % widgets::ALL.len())
     }
 
     fn draw_base(&self) -> Pixmap {
@@ -546,14 +572,16 @@ impl Ui {
         }
         if self.home.edit {
             c.text("Toca num widget para o pôr nesta página", 195.0, self.h - 178.0, 0.5, 13.0, Regular, 0.0, MUTED);
-            for (i, name) in ["Estilo do início", "Fundo de ecrã"].into_iter().enumerate() {
+            for (i, name) in ["Estilo do início", "Relógio", "Fundo de ecrã"].into_iter().enumerate() {
                 let (x, y, w) = self.edit_button(i);
                 c.rect(x, y, w, 36.0, 14.0, FG);
                 c.text(name, x + w / 2.0, y + 18.0, 0.5, 13.0, SemiBold, 0.0, BG);
             }
-            for (i, (name, _)) in widgets::ALL.iter().enumerate() {
+            for i in 0..6 {
                 let (x, y, w) = self.edit_widget(i);
-                c.rect(x, y, w, 36.0, 14.0, SURFACE);
+                // O último mostra os seguintes
+                let name = self.offered(i).map_or("Mais", |w| widgets::ALL[w].0);
+                c.rect(x, y, w, 36.0, 14.0, if i == 5 { 0x3a3b44 } else { SURFACE });
                 c.text(name, x + w / 2.0, y + 18.0, 0.5, 13.0, SemiBold, 0.0, FG);
             }
             return c.pm;
@@ -805,10 +833,10 @@ impl Ui {
             return if near(Orbit::center(self.h), 60.0) { Hit::Moon } else { Hit::Home };
         }
         if self.home.edit && p.1 >= self.h - 166.0 {
-            if let Some(i) = (0..2).find(|&i| on(self.edit_button(i), 36.0)) {
+            if let Some(i) = (0..3).find(|&i| on(self.edit_button(i), 36.0)) {
                 return Hit::EditHome(i);
             }
-            return (0..widgets::ALL.len()).find(|&i| on(self.edit_widget(i), 38.0)).map_or(Hit::Nothing, Hit::Pick);
+            return (0..6).find(|&i| on(self.edit_widget(i), 38.0)).map_or(Hit::Nothing, Hit::Pick);
         }
         let page = self.home.slider.page as u8;
         let hit = |i: &usize| {
@@ -878,8 +906,12 @@ impl Ui {
                 self.drawer.up = false;
                 self.drawer.go(true);
             }
-            Hit::EditHome(i) => self.open_look(if i == 0 { Act::LauncherPage } else { Act::WallPage }),
+            Hit::EditHome(i) => self.open_look([Act::LauncherPage, Act::HomeFacePage, Act::WallPage][i]),
             Hit::Pick(i) => {
+                let Some(i) = self.offered(i) else {
+                    self.home.offer = (self.home.offer + 5) % widgets::ALL.len();
+                    return self.forget_home();
+                };
                 let page = self.home.slider.page as u8;
                 if let Some(s) = self.prefs.home.vacant(page, 2) {
                     self.prefs.home.put(s, Item::Widget(i as u8));
@@ -905,7 +937,17 @@ impl Ui {
                 self.launch(SETTINGS, from);
                 self.app_act(Act::BatteryPage, time, at);
             }
+            widgets::LAMP => self.press_tile(crate::panel::TORCH),
+            widgets::SOUND => self.press_tile(crate::panel::SOUND),
+            widgets::BT => self.press_tile(crate::panel::BLUETOOTH),
+            widgets::NET => self.press_tile(crate::panel::NET),
+            widgets::SHOT => self.press_tile(crate::panel::SHOT),
+            widgets::EVENT | widgets::MOON => self.launch(CALENDAR, from),
+            widgets::NOTE => self.launch(NOTES, from),
             _ => {}
+        }
+        if matches!(w, widgets::LAMP | widgets::SOUND | widgets::BT) {
+            self.forget_home();
         }
     }
 
@@ -968,8 +1010,7 @@ impl Ui {
         };
         self.set_edit(false);
         let px = |v: f32| (v * self.s).ceil() as usize;
-        let i = self.info();
-        let info = widgets::Info { battery: i.0, wifi_on: i.1, network: i.2.as_deref(), bars: i.3 };
+        let info = self.info();
         // Um pouco maior do que no lugar: está na mão
         let mut c = Canvas::new(px(r.2 * 1.06), px(TILE_H * 1.06), self.s * 1.06, &self.fonts);
         c.rect(0.0, 0.0, r.2, TILE_H, theme::radius(), 0x24252c);
@@ -1116,7 +1157,7 @@ impl Ui {
 
     pub fn home_moving(&self) -> bool {
         let h = &self.home;
-        h.carry.is_some() || h.slider.anim.is_some() || h.fold.anim.is_some() || h.orbit.moving()
+        h.carry.is_some() || h.slider.flow.moving || h.fold.anim.is_some() || h.orbit.moving()
     }
 
     fn orbit_tiles(&self) -> Vec<(usize, Pixmap)> {

@@ -6,8 +6,19 @@ from painel import *
 
 try:
     start("[ui] só a carregar", "")
+    a_escuro = lambda a: a(10, 300) == "000000"
     charging = lambda a: a(195, H - 11) != FG and a(10, 300) == BG and a(195, H / 2 - 60 - 50) != BG
-    expect("só o ecrã de carga", charging, "c1-carga")
+    # O aro pulsa, por isso a imagem nunca fica parada; e ao fim de 12 s apaga-se
+    end, seen = time.time() + 10, 0
+    while seen < 3 and time.time() < end:
+        seen = seen + 1 if charging(shot("c1-carga")) else 0
+    check("só o ecrã de carga", seen >= 3)
+    end, dark = time.time() + 20, False
+    while not dark and time.time() < end:
+        dark = a_escuro(shot())
+    check("apaga-se sozinho", dark)
+    power()
+    time.sleep(1)
     power()
     end = time.time() + 25
     on = False

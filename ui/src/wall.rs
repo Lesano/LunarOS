@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use tiny_skia::Pixmap;
 
 /// Nome e a cor da paleta que combina com o fundo
-pub const ALL: [(&str, usize); 8] = [
+pub const ALL: [(&str, usize); 10] = [
     ("Liso", 0),
     ("Puro", 0),
     ("Estrelas", 1),
@@ -15,9 +15,65 @@ pub const ALL: [(&str, usize); 8] = [
     ("Serra", 6),
     ("Aurora", 2),
     ("Eclipse", 5),
+    // Uma da Galeria: cada ecrã tem o seu ficheiro
+    ("Fotografia", 0),
+    ("Fotografia", 0),
 ];
 pub const PLAIN: u8 = 0;
 pub const PURE: u8 = 1;
+
+pub const PHOTO_LOCK: u8 = 8;
+pub const PHOTO_HOME: u8 = 9;
+/// Fundos calculados, que se escolhem na lista
+pub const DRAWN: usize = 8;
+
+fn photo_file(id: u8) -> String {
+    let p = crate::settings::place(if id == PHOTO_LOCK { "fundos/bloqueio" } else { "fundos/inicio" });
+    p.to_string_lossy().into_owned()
+}
+
+/// Guarda `pm` como fundo do bloqueio, do início ou dos dois.
+pub fn hang(pm: &Pixmap, (lock, home): (bool, bool)) -> std::io::Result<()> {
+    std::fs::create_dir_all(crate::settings::place("fundos"))?;
+    let mut out = [pm.width().to_le_bytes(), pm.height().to_le_bytes()].concat();
+    out.extend(pm.data().chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]));
+    for id in [(lock, PHOTO_LOCK), (home, PHOTO_HOME)].into_iter().filter(|i| i.0).map(|i| i.1) {
+        let to = photo_file(id);
+        std::fs::write(format!("{to}.novo"), &out)?;
+        std::fs::rename(format!("{to}.novo"), to)?;
+    }
+    Ok(())
+}
+
+/// Os ficheiros das fotografias mudaram, ou só agora se conseguem ler.
+pub fn forget_photos() {
+    CACHE.lock().unwrap_or_else(|e| e.into_inner()).retain(|r| r.key.0 < PHOTO_LOCK);
+    GLASS.lock().unwrap_or_else(|e| e.into_inner()).retain(|g| g.0.0 < PHOTO_LOCK);
+}
+
+/// Fotografia escolhida, mais escura (ou mais clara) para o texto se ler. Sem
+/// ela, por exemplo antes do primeiro desbloqueio, fica o fundo liso.
+fn photo(id: u8, w: usize, h: usize, light: bool) -> Pixmap {
+    let mut pm = Pixmap::new(w as u32, h as u32).expect("tamanho inválido");
+    let plain = if light { [233, 240, 243, 255] } else { [12, 9, 8, 255] };
+    let raw = std::fs::read(photo_file(id)).unwrap_or_default();
+    let side = |at: usize| raw.get(at..at + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
+    let (fw, fh) = (side(0), side(4));
+    if fw == 0 || fh == 0 || fw > 9000 || fh > 9000 || raw.len() != 8 + fw * fh * 3 {
+        pm.data_mut().chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&plain));
+        return pm;
+    }
+    let tone = |c: u8| if light { 118 + c as u32 * 137 / 255 } else { c as u32 * 158 / 255 };
+    for (y, line) in pm.data_mut().chunks_exact_mut(w * 4).enumerate() {
+        let from = &raw[8 + (y * fh / h) * fw * 3..][..fw * 3];
+        for (x, p) in line.chunks_exact_mut(4).enumerate() {
+            let q = &from[x * fw / w * 3..][..3];
+            (0..3).for_each(|k| p[k] = tone(q[k]) as u8);
+            p[3] = 255;
+        }
+    }
+    pm
+}
 
 type Rgb = [f32; 3];
 
@@ -184,6 +240,9 @@ fn shade(id: u8, x: f32, y: f32, h: f32, soft: f32, light: bool) -> Rgb {
 }
 
 fn render(id: u8, w: usize, h: usize, light: bool) -> Pixmap {
+    if id >= PHOTO_LOCK {
+        return photo(id, w, h, light);
+    }
     let mut pm = Pixmap::new(w as u32, h as u32).expect("tamanho inválido");
     let k = 390.0 / w as f32;
     let tall = h as f32 * k;

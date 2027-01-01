@@ -27,6 +27,13 @@ bright = lambda c: c[0] > 200
 red = lambda c: c[0] > 200 and c[2] < 130
 wifi_icon = lambda a: count(a, 316, 12, 335, 32, bright)
 
+def back(y, x=220):
+    """Gesto de voltar, a começar na margem esquerda."""
+    pos(4, y); btn(True)
+    for i in range(1, 9):
+        pos(4 + (x - 4) * i / 8, y); time.sleep(0.03)
+    btn(False)
+
 try:
     start()
     expect("começa bloqueado", lock)
@@ -40,6 +47,16 @@ try:
     tap(100, ROW(2))
     asks = lambda a: a(30, 192) == SURFACE and a(300, BOARD + 4 * 55 + 6) == FG
     expect("rede protegida pede palavra-passe", asks, "23-teclado")
+    back(BOARD + 79)
+    expect("voltar por cima do teclado", listed)
+    tap(100, ROW(2))
+    expect("e a palavra-passe abre outra vez", asks)
+    x, y = key("g")
+    pos(x, y); btn(True)
+    expect("a letra aparece por cima do dedo", lambda a: a(x - 20, y - 24 - 33) == "3a3b44", "23b-letra")
+    btn(False)
+    expect("e some ao largar", lambda a: asks(a) and a(x - 20, y - 24 - 33) != "3a3b44")
+    tap(360, BOARD + 3 * 55 + 24, 0.03)
     write("abc"); join(); time.sleep(0.5)
     expect("curta demais não liga", asks, "24-a-escrever")
     write("defgh"); join()
@@ -69,8 +86,16 @@ try:
     info = lambda a: a(25, 130) == SURFACE and a(25, below + 27) == SURFACE and a(25, below + 58) == SHEET
     tap(350, ROW(0))
     expect("a seta abre as informações", info, "31-informacoes")
+    back(400)
+    expect("voltar das informações", joined)
+    tap(350, ROW(0))
+    expect("e abrem outra vez", info)
     tap(195, below + 27)
     expect("endereço automático", lambda a: a(30, 124) == FG and a(25, 450) == SHEET, "32-automatico")
+    back(600)
+    expect("voltar do endereço às informações", info)
+    tap(195, below + 27)
+    expect("e o endereço abre outra vez", lambda a: a(30, 124) == FG and a(25, 450) == SHEET)
     tap(290, 139)
     hand = lambda a: a(30, 124) == SURFACE and a(25, 707) == FG
     expect("manual mostra os campos", hand, "33-manual")

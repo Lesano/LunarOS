@@ -1,12 +1,13 @@
 //! Janela da app: cresce do ícone ou do cartão até encher o ecrã, e encolhe
 //! para eles de volta.
 
-use crate::ease;
-use std::time::Instant;
+use crate::spring::{dt, Glide};
+use crate::spare;
 use tiny_skia::Pixmap;
 
-const ANIM: f32 = 0.38;
 const RADIUS: f32 = 26.0;
+/// Abre e fecha em perto de um quarto de segundo
+const PACE: f32 = 25.0;
 
 /// Sítio da janela no ecrã: x, y, largura, altura visível e opacidade.
 pub type Rect = [f32; 5];
@@ -17,35 +18,53 @@ pub struct Window {
     pub open: bool,
     rect: Rect,
     full: Rect,
-    pub anim: Option<(Rect, Rect, Instant)>,
+    /// A caminho de outro sítio: `pos` e opacidade de onde partiu, e opacidade
+    /// a que vai chegar
+    pub anim: Option<(f32, f32, f32)>,
+    /// Um para cada lado: largada pelo dedo, a janela segue com o embalo
+    sides: [Glide; 4],
+    /// Quanto do caminho está feito
+    done: Glide,
 }
 
 impl Window {
     pub fn new(h: f32) -> Self {
         let full = [0.0, 0.0, 390.0, h, 1.0];
-        Self { pos: 0.0, open: false, rect: full, full, anim: None }
+        Self { pos: 0.0, open: false, rect: full, full, anim: None, sides: std::array::from_fn(|_| Glide::new(PACE, 0.25)), done: Glide::new(PACE, 0.002) }
+    }
+
+    fn travel(&mut self, to: Rect) {
+        for (i, g) in self.sides.iter_mut().enumerate() {
+            g.x = self.rect[i];
+            g.go(to[i]);
+        }
+        self.done.set(0.0);
+        self.done.go(1.0);
+        self.anim = Some((self.pos, self.rect[4], to[4]));
     }
 
     pub fn open(&mut self, from: Rect) {
         self.open = true;
         if self.pos <= 0.0 {
             self.rect = from;
+            self.sides.iter_mut().for_each(|g| g.set(0.0));
         }
         if self.rect != self.full {
-            self.anim = Some((self.rect, self.full, Instant::now()));
             self.pos = self.pos.max(0.01);
+            self.travel(self.full);
         }
     }
 
     /// Aberta de imediato, sem crescer de lado nenhum.
     pub fn show(&mut self) {
         (self.open, self.pos, self.rect, self.anim) = (true, 1.0, self.full, None);
+        self.sides.iter_mut().for_each(|g| g.set(0.0));
     }
 
     pub fn close(&mut self, to: Rect) {
         self.open = false;
         if self.pos > 0.0 {
-            self.anim = Some((self.rect, to, Instant::now()));
+            self.travel(to);
         }
     }
 
@@ -59,25 +78,42 @@ impl Window {
         }
         self.rect[0] += dx * 0.6 * t.min(1.0);
         self.rect[4] = 1.0;
+        for (g, x) in self.sides.iter_mut().zip(self.rect) {
+            g.hold(x);
+        }
+    }
+
+    /// Gesto de voltar: a janela encolhe um pouco, para o lado do dedo.
+    pub fn lean(&mut self, t: f32, left: bool) {
+        // Depressa ao princípio e cada vez com mais força
+        let t = 1.0 - (1.0 - t) * (1.0 - t);
+        let (w, h) = (self.full[2] * (1.0 - 0.12 * t), self.full[3] * (1.0 - 0.12 * t));
+        let side = if left { 14.0 } else { -14.0 } * t;
+        self.rect = [(self.full[2] - w) / 2.0 + side, (self.full[3] - h) / 2.0, w, h, 1.0];
+        (self.anim, self.pos) = (None, 1.0);
+        for (g, x) in self.sides.iter_mut().zip(self.rect) {
+            g.hold(x);
+        }
     }
 
     pub fn tick(&mut self) -> bool {
-        let Some((from, to, start)) = self.anim else { return false };
-        let t = start.elapsed().as_secs_f32() / ANIM;
-        if t >= 1.0 {
-            self.anim = None;
-            self.rect = to;
-            self.pos = if self.open { 1.0 } else { 0.0 };
+        let Some((from, alpha, to)) = self.anim else { return false };
+        let dt = dt();
+        self.done.tick(dt);
+        for (g, x) in self.sides.iter_mut().zip(&mut self.rect) {
+            g.tick(dt);
+            *x = g.x;
+        }
+        let end = self.open as u8 as f32;
+        if !self.done.moving && self.sides.iter().all(|g| !g.moving) {
+            (self.anim, self.pos, self.rect[4]) = (None, end, to);
             return true;
         }
-        let k = ease(t);
-        for i in 0..4 {
-            self.rect[i] = from[i] + (to[i] - from[i]) * k;
-        }
+        let k = self.done.x;
         // Aparece logo no começo e só se desfaz perto do fim
-        let fade = if self.open { (t * 5.0).min(1.0) } else { ((k - 0.45) / 0.55).max(0.0) };
-        self.rect[4] = from[4] + (to[4] - from[4]) * fade;
-        self.pos = if self.open { k.max(0.01) } else { 1.0 - k }.max(0.01);
+        let fade = if self.open { (k * 4.0).min(1.0) } else { ((k - 0.45) / 0.55).max(0.0) };
+        self.rect[4] = alpha + (to - alpha) * fade;
+        self.pos = (from + (end - from) * k).max(0.01);
         true
     }
 
@@ -96,8 +132,16 @@ impl Window {
         }
         let cols = layer.width() as usize;
         let k = cols as f32 / w;
-        let sy = ((fy * k) as usize).min(layer.height() as usize - 1);
-        let src = &layer.data()[sy * cols * 4..(sy + 1) * cols * 4];
+        // Entre duas linhas e, mais abaixo, entre duas colunas: escolher só o
+        // ponto mais próximo fazia as letras tremer
+        let v = (fy * k - 0.5).max(0.0);
+        let last = layer.height() as usize - 1;
+        let sy = (v as usize).min(last);
+        let line = |r: usize| &layer.data()[r * cols * 4..(r + 1) * cols * 4];
+        let mut both = spare(cols * 4);
+        both.copy_from_slice(line(sy));
+        crate::blend(&mut both, line((sy + 1).min(last)), (v.fract() * 256.0) as u16);
+        let src = &both[..];
         // Cantos redondos assim que a janela deixa de encher o ecrã
         let r = (RADIUS * s * ((390.0 * s - w) / (30.0 * s)).clamp(0.0, 1.0)).min(h / 2.0);
         let d = (r - fy).max(r - (h - fy)).max(0.0);
@@ -129,21 +173,25 @@ impl Window {
         if a >= b {
             return;
         }
-        let mut at = ((a as f32 + 0.5 - x) * k * 65536.0) as u64;
+        let mut at = (((a as f32 + 0.5 - x) * k - 0.5).max(0.0) * 65536.0) as u64;
         let step = (k * 65536.0) as u64;
         let last = cols - 1;
         let alpha = (alpha * 256.0) as u32;
+        let px = |i: usize| u32::from_le_bytes(src[i * 4..i * 4 + 4].try_into().unwrap());
+        // Dois canais de cada vez na mesma conta
+        const M: u32 = 0x00ff_00ff;
+        let mix = |p: u32, q: u32, f: u32| {
+            let g = 256 - f;
+            (((p & M) * g + (q & M) * f) >> 8 & M) | (((p >> 8 & M) * g + (q >> 8 & M) * f) & !M)
+        };
         for d in dst[a * 4..b * 4].chunks_exact_mut(4) {
-            let sx = ((at >> 16) as usize).min(last) * 4;
+            let sx = ((at >> 16) as usize).min(last);
+            let mut p = mix(px(sx), px((sx + 1).min(last)), (at >> 8) as u32 & 255);
             at += step;
-            let p = &src[sx..sx + 4];
-            if alpha >= 256 {
-                d.copy_from_slice(p);
-            } else {
-                for c in 0..3 {
-                    d[c] = ((p[c] as u32 * alpha + d[c] as u32 * (256 - alpha)) >> 8) as u8;
-                }
+            if alpha < 256 {
+                p = mix(u32::from_le_bytes((&*d).try_into().unwrap()), p, alpha);
             }
+            d.copy_from_slice(&p.to_le_bytes());
         }
     }
 }

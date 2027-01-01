@@ -22,6 +22,22 @@ fn bind(from: &str, to: &str, inner: libc::c_ulong) -> io::Result<()> {
     if r == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
+/// Abre a base em `dir`; devolve se correu tudo bem. Corre no PID 1, que recolhe
+/// os filhos todos noutro fio: a resposta vem por um ficheiro, não pelo `wait`.
+fn unpack(dir: &str) -> io::Result<bool> {
+    const DONE: &str = "/run/alpine.tar";
+    let _ = fs::remove_file(DONE);
+    Command::new("/bin/sh")
+        .args(["-c", &format!("/bin/tar -xzf {PACKED} -C {dir}; echo $? >{DONE}.novo; mv {DONE}.novo {DONE}")])
+        .spawn()?;
+    loop {
+        if let Ok(t) = fs::read_to_string(DONE) {
+            return Ok(t.trim() == "0");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 fn prepare() -> io::Result<()> {
     if fs::read_to_string(DATA_READY)?.trim() != "ok" {
         return Err(io::Error::other("sem espaço de dados"));
@@ -31,7 +47,7 @@ fn prepare() -> io::Result<()> {
         let tmp = format!("{ROOT}.novo");
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp)?;
-        if !Command::new("/bin/tar").args(["-xzf", PACKED, "-C", &tmp]).status()?.success() {
+        if !unpack(&tmp)? {
             return Err(io::Error::other("não consegui abrir a base"));
         }
         unsafe { libc::sync() };
@@ -82,7 +98,14 @@ pub fn enter() -> ! {
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    let home = "/data/home";
+    let mut said = false;
+    while lunar_vault::locked() {
+        if !std::mem::replace(&mut said, true) {
+            println!("Desbloqueia o telemóvel para abrir os teus ficheiros…");
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    let home = &lunar_vault::path("home");
     let mut cmd = Command::new("/bin/sh");
     if state == "ok" && fs::create_dir_all(home).is_ok() {
         cmd.env("HOME", home).env("PATH", "/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin");

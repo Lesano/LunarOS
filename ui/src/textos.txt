@@ -696,3 +696,32 @@ Não deu para abrir esta fotografia | Could not open this photo | Não deu para 
 Escolher da Galeria | Choose from Gallery | Escolher da Galeria
 Ver na Galeria | View in Gallery | Ver na Galeria
 Apagar | Delete
+
+# Rede móvel
+Desligada | Off
+O cartão pede o PIN | The SIM needs its PIN | O chip pede o PIN
+Cartão bloqueado | SIM blocked | Chip bloqueado
+À procura de rede | Looking for a network | Procurando rede
+A operadora recusou o cartão | The carrier refused the SIM | A operadora recusou o chip
+A ler o cartão | Reading the SIM | Lendo o chip
+Não consigo ler o cartão | Can't read the SIM | Não consigo ler o chip
+Sem cartão | No SIM | Sem chip
+Modem por responder | Modem not answering | O modem não responde
+PIN do cartão | SIM PIN | PIN do chip
+É a última tentativa: se falhar, o cartão bloqueia | Last try: if it fails, the SIM locks | É a última tentativa: se falhar, o chip bloqueia
+Restam {} tentativas | {} tries left
+A confirmar… | Checking… | Confirmando…
+PIN errado | Wrong PIN
+O modem não respondeu. Tenta outra vez | The modem didn't answer. Try again | O modem não respondeu. Tente outra vez
+Sem chamadas, mensagens nem dados | No calls, messages or data
+Fora da tua rede: pode custar mais | Roaming: it may cost more | Fora da sua rede: pode custar mais
+Ligado à rede 4G | On the 4G network | Conectado à rede 4G
+Ligado à rede 4G+ | On the 4G+ network | Conectado à rede 4G+
+Ligado à rede 3G+ | On the 3G+ network | Conectado à rede 3G+
+Ligado à rede 3G | On the 3G network | Conectado à rede 3G
+Ligado à rede 2G | On the 2G network | Conectado à rede 2G
+Precisa do PUK, que vem com o cartão | Needs the PUK that came with the SIM | Precisa do PUK, que vem com o chip
+Põe um cartão SIM na gaveta | Put a SIM in the tray | Coloque um chip na gaveta
+Confirma se o cartão está ativo | Check that the SIM is active | Confirme se o chip está ativo
+Pode demorar uns segundos | It can take a few seconds
+Chamadas, mensagens e dados ainda não funcionam | Calls, messages and data don't work yet

@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 const PATH: &str = "/data/definicoes";
 pub const ALWAYS: u8 = 1;
 pub const NEVER: u8 = 2;
+/// Altura de uma linha da página principal
+const ROW: f32 = 63.0;
 const READY: &str = "/run/dados";
 
 #[derive(Clone, PartialEq, Debug)]
@@ -322,6 +324,7 @@ pub enum Step {
     Battery,
     Safe,
     About,
+    Mobile,
     Cat,
     Code,
     Gesture,
@@ -372,6 +375,7 @@ pub struct App {
     armed: Option<Instant>,
     /// Segundo toque: é para apagar mesmo
     pub wipe: bool,
+    pub cell: crate::cell::Page,
     cat: Option<Cat>,
     welcome: Option<story::Welcome>,
     party: Option<story::Party>,
@@ -448,7 +452,7 @@ impl App {
         match &self.step {
             Step::None => (0, 0, false),
             Step::Welcome => (0, 1, true),
-            Step::Look | Step::Battery | Step::Safe | Step::Sound | Step::Hardware | Step::Region | Step::About => (1, 0, false),
+            Step::Look | Step::Battery | Step::Safe | Step::Sound | Step::Hardware | Step::Region | Step::About | Step::Mobile => (1, 0, false),
             Step::Setup(p) => (2, *p, false),
             Step::Cat => (3, 0, true),
             Step::Party => (3, 1, true),
@@ -463,7 +467,7 @@ impl App {
     pub fn peek(&self) -> Option<Step> {
         let plain = matches!(
             self.step,
-            Step::Look | Step::Battery | Step::Safe | Step::Sound | Step::Hardware | Step::Region | Step::About | Step::Wall | Step::Face
+            Step::Look | Step::Battery | Step::Safe | Step::Sound | Step::Hardware | Step::Region | Step::About | Step::Mobile | Step::Wall | Step::Face
                 | Step::Colors | Step::Icons | Step::Bar | Step::Panel | Step::Launcher | Step::HomeFace | Step::Boot | Step::Code | Step::Gesture | Step::Reset
         );
         plain.then(|| self.step.clone())
@@ -588,6 +592,18 @@ impl App {
             }
             Act::Mode(i) => s.mode = i,
             Act::HardwarePage => self.go(Step::Hardware),
+            Act::MobilePage => {
+                self.cell.open();
+                self.go(Step::Mobile);
+            }
+            Act::Mobile => {
+                self.cell.act(a);
+                return false;
+            }
+            Act::Digit(_) if self.step == Step::Mobile => {
+                self.cell.act(a);
+                return false;
+            }
             Act::SoundPage => self.go(Step::Sound),
             Act::Sound(i) => s.sounds ^= 1 << i,
             Act::Labels => s.labels = !s.labels,
@@ -650,7 +666,7 @@ impl App {
                 _ => return false,
             },
             Act::Back => self.go(match self.step {
-                Step::Look | Step::Battery | Step::Safe | Step::Sound | Step::Hardware | Step::Region | Step::About => Step::None,
+                Step::Look | Step::Battery | Step::Safe | Step::Sound | Step::Hardware | Step::Region | Step::About | Step::Mobile => Step::None,
                 Step::Cat | Step::Reset => Step::About,
                 Step::Prove => Step::Reset,
                 Step::Wall | Step::Face | Step::Colors | Step::Icons | Step::Bar | Step::Panel | Step::Launcher | Step::Boot => Step::Look,
@@ -882,7 +898,8 @@ impl App {
 
     pub fn draw(&self, v: &mut View, s: &Settings, power: Option<(u8, bool)>) {
         match self.step {
-            Step::None => return Self::draw_main(v, s, power),
+            Step::None => return Self::draw_main(v, s, power, &self.cell),
+            Step::Mobile => return self.cell.draw(v),
             Step::Look => return look::main(v, s),
             Step::Wall => return look::walls(v, s, self.target),
             Step::Face => return look::faces(v, s),
@@ -931,12 +948,13 @@ impl App {
         self.pad.draw(v, Self::pad_top(v.h));
     }
 
-    fn draw_main(v: &mut View, s: &Settings, power: Option<(u8, bool)>) {
+    fn draw_main(v: &mut View, s: &Settings, power: Option<(u8, bool)>, cell: &crate::cell::Page) {
         title(v, "Definições");
         let pin = if s.pin.is_some() { KINDS[s.code as usize].0 } else { "Sem código" };
         let region = format!("{} · {}", lang::NAMES[s.lang as usize], lang::ZONES[s.zone as usize].0);
         let rows = [
             ("Wi-Fi", "Redes e palavras-passe", "M2.5 9a14 14 0 0 1 19 0M5.8 12.6a9 9 0 0 1 12.4 0M9 16a4.5 4.5 0 0 1 6 0M12 19.4v.1", Act::Wifi),
+            ("Rede móvel", cell.status.summary(), crate::CELL_ICON, Act::MobilePage),
             ("Bluetooth", "Aparelhos por perto", "M7 7.5l10 9L12 21V3l5 4.5-10 9", Act::Bluetooth),
             ("Personalização", "Fundos, cores, relógio e barra", "M12 3a9 9 0 1 0 0 18c1.6 0 2-1 1.6-2.2c-.5-1.5.4-2.8 2-2.8H18a3 3 0 0 0 3-3C21 7 17 3 12 3zM7.5 11.5v.1M10.5 7.5v.1M15 7.8v.1", Act::LookPage),
             ("Bateria", hw::state(power).0, "M4 7.5h13a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2zM22 11v2M5.5 11v2M9 11v2", Act::BatteryPage),
@@ -948,13 +966,13 @@ impl App {
         ];
         let mut y = 114.0;
         for (name, about, icon, act) in rows {
-            card(v, y, 63.0);
-            v.c.icon(icon, 34.0, y + 19.5, 24.0, FG);
-            v.c.text(name, 74.0, y + 21.5, 0.0, 16.0, SemiBold, 0.0, FG);
-            v.c.text(about, 74.0, y + 43.0, 0.0, 13.0, Regular, 0.0, MUTED);
-            v.c.icon("M9 5l7 7-7 7", 336.0, y + 21.5, 20.0, MUTED);
-            v.zone([16.0, y, 358.0, 63.0], act);
-            y += 70.0;
+            card(v, y, ROW - 6.0);
+            v.c.icon(icon, 34.0, y + 16.5, 24.0, FG);
+            v.c.text(name, 74.0, y + 19.0, 0.0, 16.0, SemiBold, 0.0, FG);
+            v.c.text(about, 74.0, y + 39.5, 0.0, 13.0, Regular, 0.0, MUTED);
+            v.c.icon("M9 5l7 7-7 7", 336.0, y + 18.5, 20.0, MUTED);
+            v.zone([16.0, y, 358.0, ROW - 6.0], act);
+            y += ROW;
         }
         let space = if storage() { free("/data") } else { "Sem armazenamento: nada fica guardado".into() };
         v.c.text(&space, 195.0, y + 9.0, 0.5, 13.0, Regular, 0.0, MUTED);

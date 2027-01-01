@@ -29,48 +29,54 @@ fn log(t: impl AsRef<str>) {
 // --- QRTR ---------------------------------------------------------------
 
 const AF_QIPCRTR: libc::c_int = 42;
-const PORT_CTRL: u32 = 0xffff_fffe;
+pub const PORT_CTRL: u32 = 0xffff_fffe;
 const NEW_SERVER: u32 = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq)]
-struct Addr {
-    family: u16,
-    node: u32,
-    port: u32,
+pub struct Addr {
+    pub family: u16,
+    pub node: u32,
+    pub port: u32,
 }
 const ADDR_LEN: libc::socklen_t = std::mem::size_of::<Addr>() as _;
 
-struct Qrtr(OwnedFd);
+pub struct Qrtr(OwnedFd);
 
 fn check(r: isize) -> io::Result<usize> {
     if r < 0 { Err(io::Error::last_os_error()) } else { Ok(r as usize) }
 }
 
 impl Qrtr {
-    fn open() -> io::Result<Self> {
+    pub fn open() -> io::Result<Self> {
         let fd = check(unsafe { libc::socket(AF_QIPCRTR, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0) } as isize)?;
         Ok(Self(unsafe { OwnedFd::from_raw_fd(fd as i32) }))
     }
 
-    fn publish(service: u32, instance: u32) -> io::Result<Self> {
-        let q = Self::open()?;
+    /// O nosso endereço.
+    pub fn name(&self) -> io::Result<Addr> {
         let mut a = Addr::default();
         let mut l = ADDR_LEN;
-        check(unsafe { libc::getsockname(q.0.as_raw_fd(), (&mut a as *mut Addr).cast(), &mut l) } as isize)?;
+        check(unsafe { libc::getsockname(self.0.as_raw_fd(), (&mut a as *mut Addr).cast(), &mut l) } as isize)?;
+        Ok(a)
+    }
+
+    fn publish(service: u32, instance: u32) -> io::Result<Self> {
+        let q = Self::open()?;
+        let mut a = q.name()?;
         a.port = PORT_CTRL;
         let pkt: Vec<u8> = [NEW_SERVER, service, instance, 0, 0].iter().flat_map(|v| v.to_le_bytes()).collect();
         q.send_to(&pkt, &a)?;
         Ok(q)
     }
 
-    fn send_to(&self, b: &[u8], a: &Addr) -> io::Result<usize> {
+    pub fn send_to(&self, b: &[u8], a: &Addr) -> io::Result<usize> {
         check(unsafe {
             libc::sendto(self.0.as_raw_fd(), b.as_ptr().cast(), b.len(), 0, (a as *const Addr).cast(), ADDR_LEN)
         })
     }
 
-    fn recv(&self, b: &mut [u8]) -> io::Result<(usize, Addr)> {
+    pub fn recv(&self, b: &mut [u8]) -> io::Result<(usize, Addr)> {
         let mut a = Addr::default();
         let mut l = ADDR_LEN;
         let n = check(unsafe {
@@ -79,7 +85,7 @@ impl Qrtr {
         Ok((n, a))
     }
 
-    fn timeout(&self, sec: i64) {
+    pub fn timeout(&self, sec: i64) {
         let t = libc::timeval { tv_sec: sec, tv_usec: 0 };
         unsafe {
             libc::setsockopt(
@@ -120,7 +126,7 @@ fn serve(name: &str, service: u32, instance: u32, mut handle: impl FnMut(&Qrtr, 
 
 // --- RMTFS: sectores das partições do modem -------------------------------
 
-fn tlvs(mut b: &[u8]) -> HashMap<u8, &[u8]> {
+pub fn tlvs(mut b: &[u8]) -> HashMap<u8, &[u8]> {
     let mut m = HashMap::new();
     while b.len() >= 3 {
         let n = u16::from_le_bytes([b[1], b[2]]) as usize;

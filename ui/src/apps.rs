@@ -49,6 +49,8 @@ pub enum Act {
     Sleep(u8),
     LockAfter(u8),
     AboutPage,
+    MobilePage,
+    Mobile,
     /// O cartão do LunarOS e o que ele esconde
     Secret,
     Pet,

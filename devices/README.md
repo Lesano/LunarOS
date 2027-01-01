@@ -15,6 +15,8 @@ Os scripts trabalham com o Mi 8 Lite; para outro, `LUNAR_DEVICE=nome scripts/…
 
 ## Juntar um aparelho
 
+O guia completo está em [docs/pt/portar.md](../docs/pt/portar.md) ([English](../docs/en/porting.md), [Português do Brasil](../docs/pt-br/portar.md)). Em resumo:
+
 1. Copiar a pasta `platina` e mudar o nome.
 2. Apagar do `device.conf` tudo o que não se tenha confirmado nesse aparelho. Valores de som e de bateria errados podem estragá-lo.
 3. Acertar o `build.conf`, com o nome que `fastboot getvar product` dá.

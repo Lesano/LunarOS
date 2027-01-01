@@ -21,6 +21,7 @@ mount <nome>     abre uma partição em /mnt/<nome>, só para leitura
 storage          espaço para guardar ficheiros
 charge           bateria, corrente e carregador
 modem            o que o modem fez desde o arranque
+cell             cartão SIM, operadora e sinal
 wifi             o que o Wi-Fi fez desde o arranque
 scan             procura redes Wi-Fi
 sound [start]    placa de som; com start, liga o processador de áudio
@@ -219,6 +220,10 @@ fn execute(cmd: &str, args: &[&str]) -> io::Result<()> {
             Ok(())
         }
         "modem" => fs::read_to_string(crate::modem::LOG).map(|t| print!("{t}")),
+        "cell" => {
+            print!("{}", fs::read_to_string(crate::cell::LOG).unwrap_or_default());
+            crate::cell::report()
+        }
         "wifi" => fs::read_to_string(crate::wifi::LOG).map(|t| print!("{t}")),
         "sound" => {
             let r = if args.first() == Some(&"start") { crate::sound::start() } else { Ok(()) };

@@ -43,6 +43,7 @@ mod widgets;
 mod boot;
 mod bt;
 mod wifi;
+mod cell;
 mod window;
 
 use draw::{Canvas, Fonts, Weight::*};
@@ -100,6 +101,7 @@ const APPS: [(&str, &str); 13] = [
     ("Ficheiros", "M3 6h6l2 2.500h10V19H3zM3 11h18"),
 ];
 const EDIT_ICON: &str = "M4 20l1-4L16 5l3 3L8 19zM13.500 7.500l3 3";
+const CELL_ICON: &str = "M20 4v16H4z";
 const WIFI_ICON: &str = "M2 9a15 15 0 0 1 20 0M6 13.5a9 9 0 0 1 12 0M10 18a3 3 0 0 1 4 0";
 const PLANE_ICON: &str = "M10.5 9V4.5a1.5 1.5 0 0 1 3 0V9l8 5v2l-8-2.5V18l2.5 2v1.5L12 20.5 8 21.5V20l2.5-2v-4.5L2.5 16v-2z";
 /// O cursor desaparece ao fim deste tempo parado
@@ -1115,12 +1117,21 @@ impl Ui {
             let k = self.look.charge.x.max(0.0);
             x = battery::draw(c, x, 22.0, level, k, self.prefs.battery, self.prefs.percent, ink) - 7.0;
         }
-        // Só o que existe mesmo: a rede móvel entra quando o modem a der
         let look = &self.look;
         let grown = |s: &Spring| s.x.clamp(0.0, 1.3);
         let (plane, wifi) = (16.0 * grown(&look.on[PLANE]), 17.0 * grown(&look.there));
         if plane > 1.0 {
             c.icon(PLANE_ICON, x - 8.0 - plane / 2.0, 22.0 - plane / 2.0, plane, ink);
+        }
+        let cell = &self.prefs_app.cell.status;
+        if cell.card() && plane <= 1.0 {
+            x -= 15.0;
+            cell::draw_icon(c, x, 22.0, 14.0, cell.bars(), ink, 0x45464e);
+            // No canto vazio do triângulo. Com Wi-Fi a tecnologia não interessa
+            x = match cell.tech().filter(|_| wifi <= 1.0) {
+                Some(t) => cell::draw_tech(c, t, x + 6.0, 18.2, 9.0, ink) - 5.0,
+                None => x - 5.0,
+            };
         }
         if wifi > 1.0 && self.prefs.bar_wifi {
             wifi::draw_icon(c, x - 8.5 - wifi / 2.0, 21.5 - wifi / 2.0, wifi, look.level.x, ink, 0x45464e);
@@ -3065,16 +3076,44 @@ impl Ui {
 
     /// Modo de voo: cala os rádios e, ao sair, repõe os que estavam ligados.
     fn set_plane(&mut self, on: bool) {
-        let (wifi, bt) = (self.wifi.status.on, self.bt.on);
-        let back = std::mem::replace(&mut self.prefs.plane, if on { 1 | (wifi as u8) << 1 | (bt as u8) << 2 } else { 0 });
+        let (wifi, bt, cell) = (self.wifi.status.on, self.bt.on, self.prefs_app.cell.status.on);
+        let back = std::mem::replace(&mut self.prefs.plane, if on { 1 | (wifi as u8) << 1 | (bt as u8) << 2 | (cell as u8) << 3 } else { 0 });
         if wifi && on || !wifi && !on && back & 2 != 0 {
             self.toggle_wifi();
         }
         if bt && on || !bt && !on && back & 4 != 0 {
             self.toggle_bt();
         }
+        if cell && on || !cell && !on && back & 8 != 0 {
+            self.prefs_app.cell.act(Act::Mobile);
+        }
         self.plane_due = false;
         self.prefs.save();
+    }
+
+    /// Lê o estado da rede móvel; devolve se há algo novo a mostrar.
+    fn check_cell(&mut self) -> bool {
+        if self.press.is_some() {
+            return false;
+        }
+        let cell = &mut self.prefs_app.cell;
+        let (before, asked) = (cell.status.connected().map(String::from), cell.status.wants_pin());
+        if !cell.refresh() {
+            return false;
+        }
+        let (after, asks) = (cell.status.connected().map(String::from), cell.status.wants_pin());
+        match (before, after) {
+            _ if self.prefs.mode == panel::MUTE => {}
+            (None, Some(n)) => self.announce(CELL_ICON, &n, Kind::Switch(true)),
+            (Some(n), None) => self.announce(CELL_ICON, &n, Kind::Switch(false)),
+            _ if asks && !asked => self.announce(CELL_ICON, "", Kind::Text("O cartão pede o PIN".into())),
+            _ => {}
+        }
+        self.bars = None;
+        if self.app == SETTINGS {
+            self.win_l = None;
+        }
+        true
     }
 
     fn check_bt(&mut self) -> bool {
@@ -4640,6 +4679,7 @@ fn main() {
             wifi_checked = Instant::now();
             redraw |= ui.check_wifi();
             redraw |= ui.check_bt();
+            redraw |= ui.check_cell();
             let b = ui.meter.read();
             if b != ui.battery {
                 ui.set_battery(b);

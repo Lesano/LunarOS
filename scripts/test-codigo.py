@@ -44,7 +44,7 @@ try:
     start()
     swipe(195, 600, 300); expect("desbloqueia", home)
     tap(238, dock + 6); time.sleep(2)
-    tap(195, 425); expect("página do ecrã", page)
+    tap(195, item("ecra")); expect("página do ecrã", page)
     if part != "codigos" and not part.startswith("animado"):
         tap(195, 486); time.sleep(1.5); shot("90-gestos")
         for i, go in gestures.items():

@@ -1,5 +1,41 @@
+diff --git a/arch/arm64/boot/dts/qcom/sdm630.dtsi b/arch/arm64/boot/dts/qcom/sdm630.dtsi
+index 600114233..328f18179 100644
+--- a/arch/arm64/boot/dts/qcom/sdm630.dtsi
++++ b/arch/arm64/boot/dts/qcom/sdm630.dtsi
+@@ -1969,6 +1969,31 @@ pil-reloc@94c {
+ 			};
+ 		};
+ 
++		ipa: ipa@14780000 {
++			compatible = "qcom,ipa-lite-v2.6";
++			reg = <0x14780000 0x4f000>;
++
++			clocks = <&rpmcc RPM_SMD_IPA_CLK>;
++
++			interrupts = <GIC_SPI 333 IRQ_TYPE_EDGE_RISING>,
++				     <GIC_SPI 432 IRQ_TYPE_LEVEL_HIGH>;
++			interrupt-names = "ipa", "dma";
++
++			interconnects = <&a2noc MASTER_IPA &bimc SLAVE_EBI>,
++					<&a2noc MASTER_IPA &snoc SLAVE_IMEM>,
++					<&gnoc MASTER_APSS_PROC &snoc SLAVE_IPA>;
++			interconnect-names = "ipa-mem",
++					     "ipa-imem",
++					     "cpu-cfg";
++
++			iommus = <&anoc2_smmu 0x19c0>,
++				 <&anoc2_smmu 0x19c2>;
++
++			modem-remoteproc = <&remoteproc_mss>;
++
++			status = "disabled";
++		};
++
+ 		camss: camss@ca00020 {
+ 			compatible = "qcom,sdm660-camss";
+ 			reg = <0x0ca00020 0x10>,
 diff --git a/arch/arm64/boot/dts/qcom/sdm660-xiaomi-platina.dts b/arch/arm64/boot/dts/qcom/sdm660-xiaomi-platina.dts
-index 2ca576b05..0cc1b2534 100644
+index 2ca576b05..15c3cdedf 100644
 --- a/arch/arm64/boot/dts/qcom/sdm660-xiaomi-platina.dts
 +++ b/arch/arm64/boot/dts/qcom/sdm660-xiaomi-platina.dts
 @@ -15,6 +15,8 @@
@@ -64,7 +100,7 @@ index 2ca576b05..0cc1b2534 100644
  		regulator-boot-on;
  		gpio = <&tlmm 73 GPIO_ACTIVE_HIGH>;
  		pinctrl-names = "default";
-@@ -235,6 +254,136 @@ extcon_usb: extcon-usb {
+@@ -235,10 +254,145 @@ extcon_usb: extcon-usb {
  	};
  };
  
@@ -201,7 +237,16 @@ index 2ca576b05..0cc1b2534 100644
  &adreno_gpu {
  	status = "disabled";
  };
-@@ -260,11 +409,110 @@ touchscreen@1 {
+ 
++/* Mobile data goes through here, and the modem restarts itself without it */
++&ipa {
++	status = "okay";
++};
++
+ &blsp_i2c2 {
+ 	status = "okay";
+ 
+@@ -260,11 +414,110 @@ touchscreen@1 {
  		pinctrl-names = "default";
  		interrupts-extended = <&tlmm 67 IRQ_TYPE_EDGE_FALLING>;
  		reset-gpios = <&tlmm 66 GPIO_ACTIVE_LOW>;
@@ -312,7 +357,7 @@ index 2ca576b05..0cc1b2534 100644
  &blsp1_uart2 {
  	status = "okay";
  };
-@@ -274,7 +522,15 @@ &gpucc {
+@@ -274,7 +527,15 @@ &gpucc {
  };
  
  &mmcc {
@@ -329,7 +374,7 @@ index 2ca576b05..0cc1b2534 100644
  };
  
  &pm660_gpios {
-@@ -579,6 +835,8 @@ vreg_l11a_1p8: l11 {
+@@ -579,6 +840,8 @@ vreg_l11a_1p8: l11 {
  			regulator-max-microvolt = <1944000>;
  			regulator-enable-ramp-delay = <250>;
  			regulator-ramp-delay = <0>;
@@ -338,7 +383,7 @@ index 2ca576b05..0cc1b2534 100644
  		};
  
  		vreg_l12a_1p8: l12 {
-@@ -769,7 +1027,7 @@ hall_sensor_default: hall-sensor-default-state {
+@@ -769,7 +1032,7 @@ hall_sensor_default: hall-sensor-default-state {
  		pins = "gpio75";
  		function = "gpio";
  		drive-strength = <2>;
@@ -347,7 +392,7 @@ index 2ca576b05..0cc1b2534 100644
  		output-disable;
  	};
  
-@@ -789,3 +1047,249 @@ &usb3_dwc3 {
+@@ -789,3 +1052,249 @@ &usb3_dwc3 {
  	dr_mode = "peripheral";
  	extcon = <&extcon_usb>;
  };
@@ -1066,214 +1111,6 @@ index 8c575d7ce..c8c98bf09 100644
  	/* Notify RPM to write vMPM into HW */
  	ret = mbox_send_message(priv->mbox_chan, NULL);
  	if (ret < 0)
-diff --git a/drivers/net/wireless/ath/ath10k/core.c b/drivers/net/wireless/ath/ath10k/core.c
-index 2257bdd92..ab8cc0e8d 100644
---- a/drivers/net/wireless/ath/ath10k/core.c
-+++ b/drivers/net/wireless/ath/ath10k/core.c
-@@ -9,6 +9,7 @@
- #include <linux/export.h>
- #include <linux/module.h>
- #include <linux/firmware.h>
-+#include <linux/hex.h>
- #include <linux/of.h>
- #include <linux/property.h>
- #include <linux/dmi.h>
-@@ -37,6 +38,7 @@ static unsigned int ath10k_cryptmode_param;
- static bool uart_print;
- static bool skip_otp;
- static bool fw_diag_log;
-+static char *ath10k_mac_param;
- 
- /* frame mode values are mapped as per enum ath10k_hw_txrx_mode */
- unsigned int ath10k_frame_mode = ATH10K_HW_TXRX_NATIVE_WIFI;
-@@ -50,6 +52,7 @@ module_param_named(cryptmode, ath10k_cryptmode_param, uint, 0644);
- module_param(uart_print, bool, 0644);
- module_param(skip_otp, bool, 0644);
- module_param(fw_diag_log, bool, 0644);
-+module_param_named(mac, ath10k_mac_param, charp, 0600);
- module_param_named(frame_mode, ath10k_frame_mode, uint, 0644);
- module_param_named(coredump_mask, ath10k_coredump_mask, ulong, 0444);
- 
-@@ -3454,6 +3457,12 @@ static int ath10k_core_probe_fw(struct ath10k *ar)
- 
- 	device_get_mac_address(ar->dev, ar->mac_addr);
- 
-+	/* No usable address in the device tree: userspace may keep one */
-+	kernel_param_lock(THIS_MODULE);
-+	if (!is_valid_ether_addr(ar->mac_addr) && ath10k_mac_param)
-+		mac_pton(ath10k_mac_param, ar->mac_addr);
-+	kernel_param_unlock(THIS_MODULE);
-+
- 	ret = ath10k_core_init_firmware_features(ar);
- 	if (ret) {
- 		ath10k_err(ar, "fatal problem with firmware features: %d\n",
-diff --git a/drivers/net/wireless/ath/ath10k/mac.c b/drivers/net/wireless/ath/ath10k/mac.c
-index 87aeca5d6..bc51aee2a 100644
---- a/drivers/net/wireless/ath/ath10k/mac.c
-+++ b/drivers/net/wireless/ath/ath10k/mac.c
-@@ -290,9 +290,12 @@ static int ath10k_send_key(struct ath10k_vif *arvif,
- 		key->flags |= IEEE80211_KEY_FLAG_GENERATE_IV;
- 
- 	if (cmd == DISABLE_KEY) {
--		if (flags & WMI_KEY_GROUP) {
-+		if ((flags & WMI_KEY_GROUP) && !QCA_REV_WCN3990(ar)) {
- 			/* Not all hardware handles group-key deletion operation
- 			 * correctly. Replace the key with a junk value to invalidate it.
-+			 * On WCN3990 (WLAN.HL.1.0.1 firmware in the SDM660 modem)
-+			 * installing a junk group key crashes the firmware, so take
-+			 * the plain-disable path there.
- 			 */
- 			get_random_bytes(key->key, key->keylen);
- 		} else {
-@@ -1959,6 +1962,16 @@ static int ath10k_mac_vif_setup_ps(struct ath10k_vif *arvif)
- 
- 	lockdep_assert_held(&arvif->ar->conf_mutex);
- 
-+	/*
-+	 * The WCN3990 WLAN firmware on the SDM660 (running inside the modem
-+	 * Q6) crashes with EX:wlan_process PC=b00c75b8 as soon as it receives
-+	 * the WMI set_psmode command. This command is otherwise sent
-+	 * unconditionally during STA vif bring-up / scan. Skip it entirely on
-+	 * WCN3990 so the firmware stays alive and scan/connect can proceed.
-+	 */
-+	if (QCA_REV_WCN3990(ar))
-+		return 0;
-+
- 	if (arvif->vif->type != NL80211_IFTYPE_STATION)
- 		return 0;
- 
-@@ -3427,7 +3440,11 @@ static int ath10k_update_channel_list(struct ath10k *ar)
- 			ch->allow_ht = true;
- 
- 			/* FIXME: when should we really allow VHT? */
--			ch->allow_vht = true;
-+			if (QCA_REV_WCN3990(ar))
-+				/* qcacld only allows VHT on 5GHz; mirror it */
-+				ch->allow_vht = channel->band == NL80211_BAND_5GHZ;
-+			else
-+				ch->allow_vht = true;
- 
- 			ch->allow_ibss =
- 				!(channel->flags & IEEE80211_CHAN_NO_IR);
-@@ -3446,6 +3463,14 @@ static int ath10k_update_channel_list(struct ath10k *ar)
- 				     ar->running_fw->fw_file.fw_features))
- 				ch->passive = true;
- 
-+			/* Force passive scan on 5GHz to work around WCN3990
-+			 * firmware bug where active scan doesn't tune the
-+			 * radio on 5GHz non-DFS channels. The radio reports
-+			 * identical rx_clear_count across channels.
-+			 */
-+			if (QCA_REV_WCN3990(ar) && band == NL80211_BAND_5GHZ)
-+				ch->passive = true;
-+
- 			/* the firmware is ignoring the "radar" flag of the
- 			 * channel and is scanning actively using Probe Requests
- 			 * on "Radar detection"/DFS channels which are not
-@@ -3456,9 +3481,26 @@ static int ath10k_update_channel_list(struct ath10k *ar)
- 			ch->freq = channel->center_freq;
- 			ch->band_center_freq1 = channel->center_freq;
- 			ch->min_power = 0;
--			ch->max_power = channel->max_power * 2;
--			ch->max_reg_power = channel->max_reg_power * 2;
--			ch->max_antenna_gain = channel->max_antenna_gain;
-+			if (QCA_REV_WCN3990(ar)) {
-+				/* The WLAN.HL.1.0.1 firmware on the SDM660
-+				 * modem takes these fields the way qcacld
-+				 * sends them: only the regulatory power, in
-+				 * plain dBm (max_tx_power is documented as
-+				 * "1 dBm units" in the WMI headers). The
-+				 * doubled half-dBm values below make the TPC
-+				 * lookup against the per-device board data
-+				 * fail and the firmware fatally asserts on
-+				 * the first channel tune of any scan
-+				 * (err_qdi.c EX:wlan_process).
-+				 */
-+				ch->max_power = 0;
-+				ch->max_reg_power = channel->max_reg_power;
-+				ch->max_antenna_gain = 0;
-+			} else {
-+				ch->max_power = channel->max_power * 2;
-+				ch->max_reg_power = channel->max_reg_power * 2;
-+				ch->max_antenna_gain = channel->max_antenna_gain;
-+			}
- 			ch->reg_class_id = 0; /* FIXME */
- 
- 			/* FIXME: why use only legacy modes, why not any
-@@ -10066,7 +10108,15 @@ int ath10k_mac_register(struct ath10k *ar)
- 
- 	ieee80211_hw_set(ar->hw, SIGNAL_DBM);
- 
--	if (!test_bit(ATH10K_FW_FEATURE_NO_PS,
-+	/*
-+	 * The WCN3990 WLAN firmware (WLAN.HL.1.0.1.c6) running inside the modem
-+	 * on the SDM660 crashes (EX:wlan_process, PC=b00c75b8) the moment it
-+	 * receives the WMI set_psmode command that mac80211 triggers when power
-+	 * save is advertised. Do not advertise PS for WCN3990 so mac80211 never
-+	 * sends set_psmode; this keeps the device operational (scan/connect).
-+	 */
-+	if (!QCA_REV_WCN3990(ar) &&
-+	    !test_bit(ATH10K_FW_FEATURE_NO_PS,
- 		      ar->running_fw->fw_file.fw_features)) {
- 		ieee80211_hw_set(ar->hw, SUPPORTS_PS);
- 		ieee80211_hw_set(ar->hw, SUPPORTS_DYNAMIC_PS);
-diff --git a/drivers/net/wireless/ath/ath10k/wmi-tlv.c b/drivers/net/wireless/ath/ath10k/wmi-tlv.c
-index 01f2d1fa9..71c3fe000 100644
---- a/drivers/net/wireless/ath/ath10k/wmi-tlv.c
-+++ b/drivers/net/wireless/ath/ath10k/wmi-tlv.c
-@@ -1999,7 +1999,9 @@ ath10k_wmi_tlv_op_gen_start_scan(struct ath10k *ar,
- 	      sizeof(*tlv) + chan_len +
- 	      sizeof(*tlv) + ssid_len +
- 	      sizeof(*tlv) + bssid_len +
--	      sizeof(*tlv) + ie_len;
-+	      sizeof(*tlv) + ie_len +
-+	      sizeof(*tlv) +		/* zero-length vendor OUI array */
-+	      sizeof(*tlv);		/* zero-length phy mode list */
- 
- 	skb = ath10k_wmi_alloc_skb(ar, len);
- 	if (!skb)
-@@ -2069,6 +2071,26 @@ ath10k_wmi_tlv_op_gen_start_scan(struct ath10k *ar,
- 	ptr += sizeof(*tlv);
- 	ptr += ie_len;
- 
-+	/* The WMI-TLV firmware of the WCN3990 on SDM660 (WLAN.HL.1.0.1.c6)
-+	 * expects the two trailing arrays qcacld always appends to
-+	 * WMI_START_SCAN_CMDID, even when they are empty: the probe request
-+	 * vendor OUI whitelist and the per-channel phy mode list. Without
-+	 * them the firmware accepts the command but fatally asserts
-+	 * (err_qdi.c EX:wlan_process) as soon as the scan state machine
-+	 * processes the first channel. Append both as zero-length TLVs,
-+	 * exactly like qcacld does for a normal (non wide-band, no
-+	 * whitelist) scan.
-+	 */
-+	tlv = ptr;
-+	tlv->tag = __cpu_to_le16(WMI_TLV_TAG_ARRAY_STRUCT);
-+	tlv->len = __cpu_to_le16(0);
-+	ptr += sizeof(*tlv);
-+
-+	tlv = ptr;
-+	tlv->tag = __cpu_to_le16(WMI_TLV_TAG_ARRAY_BYTE);
-+	tlv->len = __cpu_to_le16(0);
-+	ptr += sizeof(*tlv);
-+
- 	ath10k_dbg(ar, ATH10K_DBG_WMI, "wmi tlv start scan\n");
- 	return skb;
- }
-diff --git a/drivers/net/wireless/ath/ath10k/wmi.c b/drivers/net/wireless/ath/ath10k/wmi.c
-index adaf3c80f..1adbe8898 100644
---- a/drivers/net/wireless/ath/ath10k/wmi.c
-+++ b/drivers/net/wireless/ath/ath10k/wmi.c
-@@ -7095,7 +7095,9 @@ void ath10k_wmi_start_scan_init(struct ath10k *ar,
- 		| WMI_SCAN_EVENT_FOREIGN_CHANNEL
- 		| WMI_SCAN_EVENT_FOREIGN_CHANNEL_EXIT
- 		| WMI_SCAN_EVENT_DEQUEUED;
--	if (!test_bit(ATH10K_FW_FEATURE_NO_CHAN_STAT_EVENT,
-+	/* Asking for channel stats crashes the WCN3990 firmware on SDM660 */
-+	if (!QCA_REV_WCN3990(ar) &&
-+	    !test_bit(ATH10K_FW_FEATURE_NO_CHAN_STAT_EVENT,
- 		      ar->running_fw->fw_file.fw_features))
- 		arg->scan_ctrl_flags |= WMI_SCAN_CHAN_STAT_EVENT;
- 	arg->n_bssids = 1;
 diff --git a/drivers/power/supply/qcom_smbx.c b/drivers/power/supply/qcom_smbx.c
 index 98fba5737..6c84ea031 100644
 --- a/drivers/power/supply/qcom_smbx.c
@@ -1680,3 +1517,211 @@ index 76dc3a3f4..9294d461d 100644
  	.hw_free = sm8250_snd_hw_free,
  	.prepare = sm8250_snd_prepare,
  };
+diff --git a/drivers/net/wireless/ath/ath10k/core.c b/drivers/net/wireless/ath/ath10k/core.c
+index 2257bdd92..ab8cc0e8d 100644
+--- a/drivers/net/wireless/ath/ath10k/core.c
++++ b/drivers/net/wireless/ath/ath10k/core.c
+@@ -9,6 +9,7 @@
+ #include <linux/export.h>
+ #include <linux/module.h>
+ #include <linux/firmware.h>
++#include <linux/hex.h>
+ #include <linux/of.h>
+ #include <linux/property.h>
+ #include <linux/dmi.h>
+@@ -37,6 +38,7 @@ static unsigned int ath10k_cryptmode_param;
+ static bool uart_print;
+ static bool skip_otp;
+ static bool fw_diag_log;
++static char *ath10k_mac_param;
+ 
+ /* frame mode values are mapped as per enum ath10k_hw_txrx_mode */
+ unsigned int ath10k_frame_mode = ATH10K_HW_TXRX_NATIVE_WIFI;
+@@ -50,6 +52,7 @@ module_param_named(cryptmode, ath10k_cryptmode_param, uint, 0644);
+ module_param(uart_print, bool, 0644);
+ module_param(skip_otp, bool, 0644);
+ module_param(fw_diag_log, bool, 0644);
++module_param_named(mac, ath10k_mac_param, charp, 0600);
+ module_param_named(frame_mode, ath10k_frame_mode, uint, 0644);
+ module_param_named(coredump_mask, ath10k_coredump_mask, ulong, 0444);
+ 
+@@ -3454,6 +3457,12 @@ static int ath10k_core_probe_fw(struct ath10k *ar)
+ 
+ 	device_get_mac_address(ar->dev, ar->mac_addr);
+ 
++	/* No usable address in the device tree: userspace may keep one */
++	kernel_param_lock(THIS_MODULE);
++	if (!is_valid_ether_addr(ar->mac_addr) && ath10k_mac_param)
++		mac_pton(ath10k_mac_param, ar->mac_addr);
++	kernel_param_unlock(THIS_MODULE);
++
+ 	ret = ath10k_core_init_firmware_features(ar);
+ 	if (ret) {
+ 		ath10k_err(ar, "fatal problem with firmware features: %d\n",
+diff --git a/drivers/net/wireless/ath/ath10k/mac.c b/drivers/net/wireless/ath/ath10k/mac.c
+index 87aeca5d6..bc51aee2a 100644
+--- a/drivers/net/wireless/ath/ath10k/mac.c
++++ b/drivers/net/wireless/ath/ath10k/mac.c
+@@ -290,9 +290,12 @@ static int ath10k_send_key(struct ath10k_vif *arvif,
+ 		key->flags |= IEEE80211_KEY_FLAG_GENERATE_IV;
+ 
+ 	if (cmd == DISABLE_KEY) {
+-		if (flags & WMI_KEY_GROUP) {
++		if ((flags & WMI_KEY_GROUP) && !QCA_REV_WCN3990(ar)) {
+ 			/* Not all hardware handles group-key deletion operation
+ 			 * correctly. Replace the key with a junk value to invalidate it.
++			 * On WCN3990 (WLAN.HL.1.0.1 firmware in the SDM660 modem)
++			 * installing a junk group key crashes the firmware, so take
++			 * the plain-disable path there.
+ 			 */
+ 			get_random_bytes(key->key, key->keylen);
+ 		} else {
+@@ -1959,6 +1962,16 @@ static int ath10k_mac_vif_setup_ps(struct ath10k_vif *arvif)
+ 
+ 	lockdep_assert_held(&arvif->ar->conf_mutex);
+ 
++	/*
++	 * The WCN3990 WLAN firmware on the SDM660 (running inside the modem
++	 * Q6) crashes with EX:wlan_process PC=b00c75b8 as soon as it receives
++	 * the WMI set_psmode command. This command is otherwise sent
++	 * unconditionally during STA vif bring-up / scan. Skip it entirely on
++	 * WCN3990 so the firmware stays alive and scan/connect can proceed.
++	 */
++	if (QCA_REV_WCN3990(ar))
++		return 0;
++
+ 	if (arvif->vif->type != NL80211_IFTYPE_STATION)
+ 		return 0;
+ 
+@@ -3427,7 +3440,11 @@ static int ath10k_update_channel_list(struct ath10k *ar)
+ 			ch->allow_ht = true;
+ 
+ 			/* FIXME: when should we really allow VHT? */
+-			ch->allow_vht = true;
++			if (QCA_REV_WCN3990(ar))
++				/* qcacld only allows VHT on 5GHz; mirror it */
++				ch->allow_vht = channel->band == NL80211_BAND_5GHZ;
++			else
++				ch->allow_vht = true;
+ 
+ 			ch->allow_ibss =
+ 				!(channel->flags & IEEE80211_CHAN_NO_IR);
+@@ -3446,6 +3463,14 @@ static int ath10k_update_channel_list(struct ath10k *ar)
+ 				     ar->running_fw->fw_file.fw_features))
+ 				ch->passive = true;
+ 
++			/* Force passive scan on 5GHz to work around WCN3990
++			 * firmware bug where active scan doesn't tune the
++			 * radio on 5GHz non-DFS channels. The radio reports
++			 * identical rx_clear_count across channels.
++			 */
++			if (QCA_REV_WCN3990(ar) && band == NL80211_BAND_5GHZ)
++				ch->passive = true;
++
+ 			/* the firmware is ignoring the "radar" flag of the
+ 			 * channel and is scanning actively using Probe Requests
+ 			 * on "Radar detection"/DFS channels which are not
+@@ -3456,9 +3481,26 @@ static int ath10k_update_channel_list(struct ath10k *ar)
+ 			ch->freq = channel->center_freq;
+ 			ch->band_center_freq1 = channel->center_freq;
+ 			ch->min_power = 0;
+-			ch->max_power = channel->max_power * 2;
+-			ch->max_reg_power = channel->max_reg_power * 2;
+-			ch->max_antenna_gain = channel->max_antenna_gain;
++			if (QCA_REV_WCN3990(ar)) {
++				/* The WLAN.HL.1.0.1 firmware on the SDM660
++				 * modem takes these fields the way qcacld
++				 * sends them: only the regulatory power, in
++				 * plain dBm (max_tx_power is documented as
++				 * "1 dBm units" in the WMI headers). The
++				 * doubled half-dBm values below make the TPC
++				 * lookup against the per-device board data
++				 * fail and the firmware fatally asserts on
++				 * the first channel tune of any scan
++				 * (err_qdi.c EX:wlan_process).
++				 */
++				ch->max_power = 0;
++				ch->max_reg_power = channel->max_reg_power;
++				ch->max_antenna_gain = 0;
++			} else {
++				ch->max_power = channel->max_power * 2;
++				ch->max_reg_power = channel->max_reg_power * 2;
++				ch->max_antenna_gain = channel->max_antenna_gain;
++			}
+ 			ch->reg_class_id = 0; /* FIXME */
+ 
+ 			/* FIXME: why use only legacy modes, why not any
+@@ -10066,7 +10108,15 @@ int ath10k_mac_register(struct ath10k *ar)
+ 
+ 	ieee80211_hw_set(ar->hw, SIGNAL_DBM);
+ 
+-	if (!test_bit(ATH10K_FW_FEATURE_NO_PS,
++	/*
++	 * The WCN3990 WLAN firmware (WLAN.HL.1.0.1.c6) running inside the modem
++	 * on the SDM660 crashes (EX:wlan_process, PC=b00c75b8) the moment it
++	 * receives the WMI set_psmode command that mac80211 triggers when power
++	 * save is advertised. Do not advertise PS for WCN3990 so mac80211 never
++	 * sends set_psmode; this keeps the device operational (scan/connect).
++	 */
++	if (!QCA_REV_WCN3990(ar) &&
++	    !test_bit(ATH10K_FW_FEATURE_NO_PS,
+ 		      ar->running_fw->fw_file.fw_features)) {
+ 		ieee80211_hw_set(ar->hw, SUPPORTS_PS);
+ 		ieee80211_hw_set(ar->hw, SUPPORTS_DYNAMIC_PS);
+diff --git a/drivers/net/wireless/ath/ath10k/wmi-tlv.c b/drivers/net/wireless/ath/ath10k/wmi-tlv.c
+index 01f2d1fa9..71c3fe000 100644
+--- a/drivers/net/wireless/ath/ath10k/wmi-tlv.c
++++ b/drivers/net/wireless/ath/ath10k/wmi-tlv.c
+@@ -1999,7 +1999,9 @@ ath10k_wmi_tlv_op_gen_start_scan(struct ath10k *ar,
+ 	      sizeof(*tlv) + chan_len +
+ 	      sizeof(*tlv) + ssid_len +
+ 	      sizeof(*tlv) + bssid_len +
+-	      sizeof(*tlv) + ie_len;
++	      sizeof(*tlv) + ie_len +
++	      sizeof(*tlv) +		/* zero-length vendor OUI array */
++	      sizeof(*tlv);		/* zero-length phy mode list */
+ 
+ 	skb = ath10k_wmi_alloc_skb(ar, len);
+ 	if (!skb)
+@@ -2069,6 +2071,26 @@ ath10k_wmi_tlv_op_gen_start_scan(struct ath10k *ar,
+ 	ptr += sizeof(*tlv);
+ 	ptr += ie_len;
+ 
++	/* The WMI-TLV firmware of the WCN3990 on SDM660 (WLAN.HL.1.0.1.c6)
++	 * expects the two trailing arrays qcacld always appends to
++	 * WMI_START_SCAN_CMDID, even when they are empty: the probe request
++	 * vendor OUI whitelist and the per-channel phy mode list. Without
++	 * them the firmware accepts the command but fatally asserts
++	 * (err_qdi.c EX:wlan_process) as soon as the scan state machine
++	 * processes the first channel. Append both as zero-length TLVs,
++	 * exactly like qcacld does for a normal (non wide-band, no
++	 * whitelist) scan.
++	 */
++	tlv = ptr;
++	tlv->tag = __cpu_to_le16(WMI_TLV_TAG_ARRAY_STRUCT);
++	tlv->len = __cpu_to_le16(0);
++	ptr += sizeof(*tlv);
++
++	tlv = ptr;
++	tlv->tag = __cpu_to_le16(WMI_TLV_TAG_ARRAY_BYTE);
++	tlv->len = __cpu_to_le16(0);
++	ptr += sizeof(*tlv);
++
+ 	ath10k_dbg(ar, ATH10K_DBG_WMI, "wmi tlv start scan\n");
+ 	return skb;
+ }
+diff --git a/drivers/net/wireless/ath/ath10k/wmi.c b/drivers/net/wireless/ath/ath10k/wmi.c
+index adaf3c80f..1adbe8898 100644
+--- a/drivers/net/wireless/ath/ath10k/wmi.c
++++ b/drivers/net/wireless/ath/ath10k/wmi.c
+@@ -7095,7 +7095,9 @@ void ath10k_wmi_start_scan_init(struct ath10k *ar,
+ 		| WMI_SCAN_EVENT_FOREIGN_CHANNEL
+ 		| WMI_SCAN_EVENT_FOREIGN_CHANNEL_EXIT
+ 		| WMI_SCAN_EVENT_DEQUEUED;
+-	if (!test_bit(ATH10K_FW_FEATURE_NO_CHAN_STAT_EVENT,
++	/* Asking for channel stats crashes the WCN3990 firmware on SDM660 */
++	if (!QCA_REV_WCN3990(ar) &&
++	    !test_bit(ATH10K_FW_FEATURE_NO_CHAN_STAT_EVENT,
+ 		      ar->running_fw->fw_file.fw_features))
+ 		arg->scan_ctrl_flags |= WMI_SCAN_CHAN_STAT_EVENT;
+ 	arg->n_bssids = 1;

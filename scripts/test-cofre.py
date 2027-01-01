@@ -91,7 +91,7 @@ def draw(top, dots=(0, 4, 5, 8)):
             pos(a[0] + (b[0] - a[0]) * i / 6, a[1] + (b[1] - a[1]) * i / 6); time.sleep(0.04)
     btn(False)
 TOP, TOP_SET = H / 2 - 170, H / 2 - 190
-safe = lambda: (tap(238, dock + 6), time.sleep(2), tap(195, 425), expect("página do ecrã", page))
+safe = lambda: (tap(238, dock + 6), time.sleep(2), tap(195, item("ecra")), expect("página do ecrã", page))
 try:
     start(); expect("aparece o bloqueio", lock)
     if mode == "por":

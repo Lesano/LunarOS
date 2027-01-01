@@ -18,6 +18,11 @@ p = subprocess.Popen([root / "scripts/run-qemu.sh", "-qmp", f"unix:{sock},server
 W, H = 390, 2280 / (1080 / 390)  # unidades do design
 ok = True
 
+def item(name):
+    """Meio de uma linha da página principal das Definições (ver settings.rs)."""
+    rows = "wifi rede bluetooth visual bateria ecra som idioma hardware sobre".split()
+    return 114 + 63 * rows.index(name) + 28.5
+
 def check(name, r):
     global ok
     ok &= bool(r)

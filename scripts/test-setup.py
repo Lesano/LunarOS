@@ -62,7 +62,7 @@ try:
     expect("puxar a barra abre o menu", lambda a: a(10, 300) == SHEET and a(195, H - 11) == FG, "s6-menu")
     swipe(195, H - 11, H - 300); expect("e daí ao início", home, "s6-inicio")
     tap(238, dock + 6); expect("definições", lambda a: page(a) and a(25, 145) == SURFACE, "s7-definicoes")
-    tap(195, 565); expect("idioma e hora", lambda a: page(a) and a(25, 170) == SURFACE, "s8-idioma")
+    tap(195, item("idioma")); expect("idioma e hora", lambda a: page(a) and a(25, 170) == SURFACE, "s8-idioma")
     swipe(195, H - 11, H - 300); expect("agora já se pode sair", home)
     log = log_file.read_bytes()
     check("sem reinícios nem erros", b"encerrado" not in log and b"panicked" not in log)

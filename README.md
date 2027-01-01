@@ -6,6 +6,14 @@ Um sistema próprio para o **Xiaomi Mi 8 Lite** (`platina`, Snapdragon 660): ker
 
 > **Experimental.** Podes experimentá-lo só na memória, com `fastboot boot`, sem gravar nada. Precisa de bootloader desbloqueado e só serve para este modelo. Usa por tua conta e risco.
 
+## Documentação
+
+| | Português | English | Português do Brasil |
+|---|---|---|---|
+| Levar para outro telemóvel | [portar](docs/pt/portar.md) | [porting](docs/en/porting.md) | [portar](docs/pt-br/portar.md) |
+| Preparar o computador, compilar e testar | [desenvolver](docs/pt/desenvolver.md) | [development](docs/en/development.md) | [desenvolver](docs/pt-br/desenvolver.md) |
+| O que se sabe do Mi 8 Lite, e o que falta | [platina](docs/pt/platina.md) | [platina](docs/en/platina.md) | [platina](docs/pt-br/platina.md) |
+
 ## Capturas
 
 Todas tiradas do próprio telemóvel. Ainda não mostram a Galeria, os Ficheiros nem os widgets mais recentes.
@@ -45,10 +53,11 @@ Todas tiradas do próprio telemóvel. Ainda não mostram a Galeria, os Ficheiros
 - Página Hardware: o estado de cada peça, com testes do altifalante, da vibração e da lanterna, e um botão que reinicia o Wi-Fi e o Bluetooth (a parte do Bluetooth ainda não foi testada no aparelho)
 - Bluetooth: teclados, ratos e comandos (só o teclado foi testado com um aparelho verdadeiro), com esquemas português, brasileiro e americano
 - Controlador de ecrã próprio: o painel desliga-se mesmo, e a imagem troca sem cortes
-- Sono profundo: com o ecrã apagado e sem cabo, o telemóvel gasta cerca de 34 mA
+- Sono profundo: com o ecrã apagado e sem cabo, o telemóvel gasta cerca de 34 mA (medido antes de a rede móvel existir)
 - Menu de desligar com reinício no recovery, em fastboot ou só da interface
 - Suspensão com o ecrã apagado e sem cabo
 - Modo de voo e silêncio
+- **Rede móvel, em testes:** cartão SIM com PIN, operadora, sinal, 2G e 4G. Ainda não há mensagens, dados nem chamadas
 - Ecrã que se apaga e bloqueia sozinho, com tempos à escolha
 - Notas, Calendário, Calculadora, Relógio, Ficheiros, Galeria e Terminal
 - **Ficheiros:** pastas, copiar, mover, mudar o nome e um lixo de onde se recupera
@@ -106,6 +115,7 @@ Para o LunarOS arrancar sozinho ao ligar, `scripts/gravar-boot.sh` grava-o na pa
 
 ## Créditos
 
+- Dados móveis (IPA 2.6L): controlador de Vladimir Lypak e Sireesh Kodali, trazido por ZXlieC, XerlB e [cheip-os](https://github.com/cheipstudio-cmyk/cheip-os)
 - Kernel: [sdm660-mainline](https://github.com/sdm660-mainline/linux). As alterações em `devices/*/patches` seguem a licença do kernel, GPL-2.0
 - [BusyBox](https://busybox.net) e [Alpine Linux](https://alpinelinux.org), descarregados ao compilar
 - Letras [Inter](https://rsms.me/inter/) e [JetBrains Mono](https://www.jetbrains.com/lp/mono/), com licença OFL (em `ui/fonts`)

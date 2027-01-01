@@ -16,7 +16,7 @@ try:
     swipe(195, 600, 300)
     expect("desbloqueia", home)
     tap(238, dock + 6); time.sleep(2)
-    tap(195, 425); expect("página do ecrã e bloqueio", page, "90-ecra")
+    tap(195, item("ecra")); expect("página do ecrã e bloqueio", page, "90-ecra")
     tap(195, 402); time.sleep(1.5)
     tap(195, 153); time.sleep(1.5)  # PIN livre
     code(190); time.sleep(1.5); code(190); time.sleep(1.5)

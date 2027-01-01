@@ -5,6 +5,7 @@
 //! acontecer, o kernel entra em pânico.
 
 mod alpine;
+mod cell;
 mod charge;
 mod clock;
 mod finger;
@@ -193,6 +194,10 @@ fn main() {
             wait_start();
             return wifi::run();
         }
+        Some("cell") => {
+            wait_start();
+            return cell::run();
+        }
         Some("bluetooth") => {
             wait_start();
             return bt::run();
@@ -252,6 +257,7 @@ fn main() {
     services.push(Service { name: "modem", path: "/proc/self/exe", arg: Some("modem"), tty: false, pid: 0 });
     services.push(Service { name: "wifi", path: "/proc/self/exe", arg: Some("wifi"), tty: false, pid: 0 });
     services.push(Service { name: "bluetooth", path: "/proc/self/exe", arg: Some("bluetooth"), tty: false, pid: 0 });
+    services.push(Service { name: "rede móvel", path: "/proc/self/exe", arg: Some("cell"), tty: false, pid: 0 });
     services.push(Service { name: "som", path: "/proc/self/exe", arg: Some("som"), tty: false, pid: 0 });
     if quiet {
         services.retain(|s| s.name != "shell");
